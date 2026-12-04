@@ -1,12 +1,33 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ago, api, toast, toastError } from "../api";
 import { STATUSES, type ItemDto, type Priority, type Relation, type Status } from "../types";
 
-const props = defineProps<{ item: ItemDto; byId: Map<number, ItemDto>; projectItems: ItemDto[] }>();
+const props = defineProps<{
+  item: ItemDto;
+  byId: Map<number, ItemDto>;
+  projectItems: ItemDto[];
+  highlight?: boolean;
+}>();
 const emit = defineEmits<{ changed: [] }>();
 
 const expanded = ref(false);
+const root = ref<HTMLElement>();
+const flash = ref(false);
+
+// Deep-linked from the Overview: open the drawer, scroll into view, pulse once.
+watch(
+  () => props.highlight,
+  async (on) => {
+    if (!on) return;
+    expanded.value = true;
+    flash.value = true;
+    await nextTick();
+    root.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => (flash.value = false), 2200);
+  },
+  { immediate: true },
+);
 const armed = ref(false);
 const busy = ref(false);
 const note = ref("");
@@ -97,18 +118,23 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 </script>
 
 <template>
-  <div class="item-card" :class="[cls, { busy }]">
+  <div ref="root" class="item-card" :class="[cls, { busy, flash, open: expanded }]" :data-item-id="item.id">
     <div class="ic-head">
       <div class="ic-left">
-        <span>#{{ item.id }}</span>
         <span class="type-tag" :class="`tt-${item.item_type}`">{{ item.item_type }}</span>
-        <span>{{ item.agent || "—" }} · {{ ago(item.updated_at) }}</span>
+        <span class="iid">#{{ item.id }}</span>
+        <span class="meta-dot">·</span>
+        <span class="agent" :class="{ ai: item.agent && item.agent !== 'human' }">{{ item.agent || "—" }}</span>
+        <span class="meta-dot">·</span>
+        <span :title="item.updated_at">{{ ago(item.updated_at) }}</span>
       </div>
       <div class="ic-controls">
         <button class="pri-btn" :class="`pri-${item.priority}`" title="Click to cycle priority" :disabled="busy" @click="cyclePri">
           {{ item.priority.toUpperCase() }}
         </button>
         <select
+          class="st-sel"
+          :class="`st-${item.status}`"
           title="Change status"
           :value="item.status"
           :disabled="busy"
@@ -132,7 +158,10 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
         :class="{ blk: l.relation === 'blocks' }"
       >{{ l.relation === "blocks" ? "blocks" : "rel" }} #{{ l.to_id }}</span>
       <span v-if="blockedBy.length" class="link-pill blk">blocked by {{ blockedBy.map((b) => `#${b.id}`).join(" ") }}</span>
-      <span class="chev muted">{{ expanded ? "▾" : "▸" }} {{ item.events.length || "" }}</span>
+      <span class="chev muted" :title="expanded ? 'Collapse' : 'Expand notes & links'">
+        <span v-if="item.events.length" class="ev-count">{{ item.events.length }} note{{ item.events.length === 1 ? "" : "s" }}</span>
+        <span class="chev-i" :class="{ rot: expanded }">▸</span>
+      </span>
     </div>
 
     <div v-if="item.body" class="ic-body">{{ item.body }}</div>
@@ -174,21 +203,32 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 
 <style scoped>
 .item-card {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px;
-  margin-bottom: 8px; transition: border-color 0.12s, opacity 0.12s;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px 11px;
+  margin-bottom: 7px; transition: border-color 0.12s, opacity 0.12s, box-shadow 0.2s; box-shadow: var(--shadow-sm);
 }
 .item-card:hover { border-color: var(--line-hi); }
+.item-card.open { border-color: var(--line-hi); background: var(--card); }
+.item-card.flash { box-shadow: 0 0 0 2px var(--copper), 0 0 24px rgba(224, 142, 69, 0.25); }
 .item-card.busy { opacity: 0.6; }
 .item-card.bug { border-left: 3px solid var(--red); }
 .item-card.wip { border-left: 3px solid var(--copper); }
 .item-card.blocked { border-left: 3px solid var(--red); background: rgba(248, 113, 113, 0.04); }
-.item-card.done { border-left: 3px solid var(--sage); opacity: 0.74; }
+.item-card.done { border-left: 3px solid var(--sage); opacity: 0.68; }
+.item-card.done:hover, .item-card.done.open { opacity: 1; }
+.item-card.done .ic-title > span:first-child { text-decoration: line-through; text-decoration-color: rgba(158, 148, 136, 0.5); }
 .item-card.goal { border-left: 3px solid var(--purple); }
 
 .ic-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-.ic-left { display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ic-left { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 0; }
+.iid { color: #bfb6ab; }
+.meta-dot { opacity: 0.5; }
+.agent.ai { color: var(--copper); }
 .ic-controls { display: flex; align-items: center; gap: 5px; }
-.ic-controls select { width: auto; padding: 2px 6px; font-size: 11px; border-radius: 5px; background: var(--card); }
+.ic-controls select { width: auto; padding: 2px 6px; font-size: 11px; border-radius: 5px; background: var(--card); font-family: var(--mono); cursor: pointer; }
+.st-wip { color: var(--copper); border-color: rgba(224, 142, 69, 0.45); }
+.st-blocked { color: var(--red); border-color: rgba(248, 113, 113, 0.5); }
+.st-done { color: var(--sage); border-color: rgba(74, 222, 128, 0.4); }
+.st-idea { color: var(--purple); }
 .pri-btn {
   font-family: var(--mono); font-size: 10.5px; font-weight: 700;
   padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line-hi); background: var(--card); cursor: pointer;
@@ -197,17 +237,23 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 .pri-p2 { color: var(--copper); border-color: rgba(224, 142, 69, 0.45); }
 .pri-p3 { color: var(--muted); }
 
-.ic-title { font-weight: 600; font-size: 13.5px; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ic-title { font-weight: 600; font-size: 14px; line-height: 1.35; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ic-title:hover > span:first-child { color: #fff; text-decoration: underline; text-decoration-color: var(--line-hi); }
-.chev { font-family: var(--mono); font-size: 10.5px; font-weight: 400; margin-left: auto; }
+.chev { font-family: var(--mono); font-size: 10.5px; font-weight: 400; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.ev-count { padding: 0 6px; border-radius: 99px; border: 1px solid var(--line); }
+.chev-i { display: inline-block; transition: transform 0.15s; }
+.chev-i.rot { transform: rotate(90deg); }
 .link-pill { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--card); color: var(--muted); border: 1px solid var(--line); font-weight: 400; }
 .link-pill.blk { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); background: var(--red-dim); }
-.ic-body { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; white-space: pre-wrap; }
+.ic-body { font-size: 12.5px; color: #a89e92; margin-top: 5px; line-height: 1.5; white-space: pre-wrap; }
+.item-card:not(.open) .ic-body {
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 .ic-drawer { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .dh { margin-bottom: 5px; }
 .links-h { margin-top: 12px; }
-.ev-line { font-size: 11.5px; color: #cbc3ba; padding: 3px 0; display: flex; gap: 8px; align-items: baseline; }
+.ev-line { font-size: 11.5px; color: #cbc3ba; padding: 4px 0; border-bottom: 1px dashed rgba(50, 45, 40, 0.8); display: flex; gap: 8px; align-items: baseline; }
 .ev-at { min-width: 58px; }
 .ev-by { color: var(--copper); }
 .ev-body { flex: 1; white-space: pre-wrap; }
