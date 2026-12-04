@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 Architectural Roadmap Spine — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #dbe2ee;
+    --blue: #1d4ed8;
+    --green: #059669;
+    --amber: #d97706;
+    --red: #dc2626;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background-color: var(--bg);
+    background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    padding: 24px 28px 90px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .top {
+    display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px;
+    margin-bottom: 20px;
+  }
+  .top h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab {
+    background: var(--card); border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px;
+    cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 8px;
+  }
+  .tab.active { border-color: var(--blue); background: #eff6ff; color: var(--blue); font-weight: 600; }
+  .ver { font-family: ui-monospace, monospace; font-size: 11px; background: #e2e8f0; color: #334155; padding: 1px 6px; border-radius: 4px; }
+  .tab.active .ver { background: var(--blue); color: #fff; }
+
+  .release-banner {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 22px;
+    margin-bottom: 22px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 16px;
+    align-items: center;
+  }
+  .release-chain { display: flex; align-items: center; gap: 10px; font-family: ui-monospace, monospace; font-size: 13px; margin-bottom: 6px; }
+  .cur-v { background: #dcfce7; color: var(--green); padding: 2px 8px; border-radius: 4px; font-weight: 700; }
+  .nxt-v { background: #dbeafe; color: var(--blue); padding: 2px 8px; border-radius: 4px; font-weight: 700; }
+
+  .milestone {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  .ms-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 12px; flex-wrap: wrap; }
+  .ms-title { font-size: 17px; font-weight: 700; }
+  .seg-bar { height: 12px; background: #e2e8f0; border-radius: 99px; overflow: hidden; display: flex; margin-bottom: 18px; }
+  .seg-done { background: var(--green); }
+  .seg-wip { background: var(--amber); }
+  .seg-blk { background: var(--red); }
+
+  .feature-track {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 14px;
+  }
+  .f-card {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px;
+    background: #fafcff;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .f-card.st-done { border-left: 4px solid var(--green); background: #f7fdf9; }
+  .f-card.st-wip { border-left: 4px solid var(--amber); background: #fffdf7; }
+  .f-card.st-blocked { border-left: 4px solid var(--red); background: #fff7f7; }
+  .f-card.st-todo, .f-card.st-idea { border-left: 4px solid #94a3b8; }
+
+  .f-meta { display: flex; justify-content: space-between; font-size: 11px; font-family: ui-monospace, monospace; color: var(--muted); }
+  .f-title { font-weight: 600; font-size: 14px; }
+  .f-body { font-size: 12.5px; color: var(--muted); }
+  .bug-attach {
+    margin-top: 4px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #991b1b;
+  }
+  .bug-attach strong { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 2px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Release &amp; Roadmap Spine</h1>
+        <div style="font-size:13px; color:var(--muted);">Goals, shipped features, remaining work, and bugs dangling off each feature.</div>
+      </div>
+      <div class="tabs" id="tabs"></div>
+    </div>
+    <div id="content"></div>
+  </div>
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let activeSlug = "all";
+
+  function renderTabs() {
+    document.getElementById("tabs").innerHTML =
+      `<button class="tab ${activeSlug === "all" ? "active" : ""}" onclick="pick('all')">All Projects</button>` +
+      projects.map(p => {
+        const s = H.projectStats(p.slug);
+        return `<button class="tab ${activeSlug === p.slug ? "active" : ""}" onclick="pick('${p.slug}')">
+          <span>${p.name}</span>
+          <span class="ver">${p.version}</span>
+          ${s.openBugs.length ? `<span style="color:var(--red); font-weight:700; font-size:11px;">${s.openBugs.length}!</span>` : ""}
+        </button>`;
+      }).join("");
+  }
+
+  function renderProjectBlock(p) {
+    const pItems = H.byProject(p.slug);
+    const goals = pItems.filter(i => i.type === "goal");
+    return `
+      <div class="release-banner">
+        <div>
+          <div class="release-chain">
+            <strong style="font-size:16px; color:var(--ink);">${p.name}</strong>
+            <span class="cur-v">Shipped ${p.version}</span>
+            <span>&rarr;</span>
+            <span class="nxt-v">Target ${p.nextVersion}</span>
+            <span style="color:var(--muted);">host:${p.host}</span>
+          </div>
+          <div style="font-size:13.5px; color:#334155;">${p.summary}</div>
+        </div>
+        <div style="text-align:right; font-family:ui-monospace,monospace; font-size:12px; color:var(--muted);">
+          <div>Last update: ${p.lastActivity}</div>
+          <div>LLM brief: ${p.tokenBriefSize} tokens</div>
+        </div>
+      </div>
+      ${goals.map(g => {
+        const pr = H.goalProgress(g.id);
+        const topKids = H.childrenOf(g.id);
+        const doneW = pr.total ? (pr.done / pr.total) * 100 : 0;
+        const wipW = pr.total ? (pr.wip / pr.total) * 100 : 0;
+        const blkW = pr.total ? (pr.blocked / pr.total) * 100 : 0;
+        return `
+          <section class="milestone">
+            <div class="ms-head">
+              <div>
+                <div class="ms-title">#${g.id} ${g.title}</div>
+                <div style="font-size:13px; color:var(--muted);">${g.body}</div>
+              </div>
+              <div style="font-family:ui-monospace,monospace; font-size:13px;">
+                <strong style="color:var(--green);">${pr.pct}%</strong> (${pr.done}/${pr.total} done)
+                ${pr.bugs ? `&middot; <strong style="color:var(--red);">${pr.bugs} open bug${pr.bugs > 1 ? "s" : ""}</strong>` : ""}
+              </div>
+            </div>
+            <div class="seg-bar">
+              <div class="seg-done" style="width:${doneW}%"></div>
+              <div class="seg-wip" style="width:${wipW}%"></div>
+              <div class="seg-blk" style="width:${blkW}%"></div>
+            </div>
+            <div class="feature-track">
+              ${topKids.length ? topKids.map(k => {
+                const bugs = H.linkedBugsFor(k.id).filter(b => b.id !== k.id);
+                return `
+                  <div class="f-card st-${k.status}">
+                    <div class="f-meta">
+                      <span>#${k.id} ${k.type.toUpperCase()}</span>
+                      <span style="text-transform:uppercase; font-weight:700;">${k.status}</span>
+                    </div>
+                    <div class="f-title">${k.title}</div>
+                    <div class="f-body">${k.body}</div>
+                    ${bugs.map(b => `
+                      <div class="bug-attach">
+                        <strong>Linked Bug #${b.id} (${b.status})</strong>
+                        ${b.title}
+                      </div>
+                    `).join("")}
+                  </div>
+                `;
+              }).join("") : `<div style="font-size:13px; color:var(--muted);">No child features or tasks defined yet — future milestone.</div>`}
+            </div>
+          </section>
+        `;
+      }).join("")}
+    `;
+  }
+
+  function render() {
+    renderTabs();
+    const list = activeSlug === "all" ? projects : projects.filter(p => p.slug === activeSlug);
+    document.getElementById("content").innerHTML = list.map(renderProjectBlock).join("");
+  }
+  window.pick = (s) => { activeSlug = s; render(); };
+  render();
+</script>
+</body>
+</html>

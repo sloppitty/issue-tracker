@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 Blocker & Bug Radar — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #eae8e1;
+    --paper: #f7f6f1;
+    --ink: #111111;
+    --red: #dc2626;
+    --yellow: #facc15;
+    --green: #15803d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    padding: 20px 24px 90px;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .mast {
+    border: 3px solid var(--ink);
+    background: var(--ink);
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .mast h1 { font-size: 24px; font-weight: 900; text-transform: uppercase; letter-spacing: -0.02em; }
+  .alert-banner {
+    border: 3px solid var(--ink);
+    background: var(--yellow);
+    padding: 16px 20px;
+    margin-bottom: 18px;
+    box-shadow: 6px 6px 0 var(--ink);
+  }
+  .alert-title {
+    font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em;
+    display: flex; justify-content: space-between; margin-bottom: 12px;
+  }
+  .urgent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .urgent-card {
+    background: #fff;
+    border: 2px solid var(--ink);
+    padding: 12px 14px;
+  }
+  .urgent-card.crit { border-left: 8px solid var(--red); }
+  .u-top { display: flex; justify-content: space-between; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+  .u-tag { background: var(--red); color: #fff; padding: 1px 6px; }
+  .u-title { font-size: 15px; font-weight: 800; margin-bottom: 4px; }
+  .u-impact { font-size: 12px; background: #fee2e2; color: #991b1b; padding: 4px 8px; margin-top: 8px; font-weight: 700; }
+
+  .matrix {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-bottom: 18px;
+  }
+  .quad {
+    background: var(--paper);
+    border: 3px solid var(--ink);
+    box-shadow: 5px 5px 0 var(--ink);
+    display: flex;
+    flex-direction: column;
+  }
+  .quad-head {
+    padding: 10px 14px;
+    border-bottom: 2px solid var(--ink);
+    font-weight: 900;
+    text-transform: uppercase;
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    background: #fff;
+  }
+  .q-item {
+    padding: 10px 14px;
+    border-bottom: 1px solid #ccc8bc;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: baseline;
+  }
+  .q-item:last-child { border-bottom: none; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+
+  .healthy-bar {
+    border: 3px solid var(--ink);
+    background: #fff;
+    padding: 14px 18px;
+  }
+  .proj-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .p-chip {
+    border: 2px solid var(--ink);
+    padding: 6px 12px;
+    font-size: 12.5px;
+    display: flex; gap: 8px; align-items: center;
+    cursor: pointer;
+    background: var(--paper);
+  }
+  .p-chip.active { background: var(--ink); color: #fff; }
+  .dot-ok { width: 9px; height: 9px; background: var(--green); display: inline-block; }
+  .dot-bad { width: 9px; height: 9px; background: var(--red); display: inline-block; }
+  @media (max-width: 820px) { .matrix { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="mast">
+      <h1>Exception &amp; Blocker Radar</h1>
+      <div class="mono">SHOW WHAT IS BROKEN FIRST &middot; HIDE NOISE</div>
+    </div>
+
+    <div class="healthy-bar" style="margin-bottom:18px;">
+      <div class="mono" style="font-weight:800;">FILTER BY PROJECT (CLICK TO FOCUS)</div>
+      <div class="proj-strip" id="proj-strip"></div>
+    </div>
+
+    <section class="alert-banner" id="urgent"></section>
+
+    <section class="matrix">
+      <div class="quad">
+        <div class="quad-head"><span>Actively Running (WIP)</span><span id="c-wip"></span></div>
+        <div id="q-wip"></div>
+      </div>
+      <div class="quad">
+        <div class="quad-head"><span>Missing for Next Release (Todo)</span><span id="c-todo"></span></div>
+        <div id="q-todo"></div>
+      </div>
+      <div class="quad">
+        <div class="quad-head"><span>Future Roadmap &amp; Ideas</span><span id="c-idea"></span></div>
+        <div id="q-idea"></div>
+      </div>
+      <div class="quad">
+        <div class="quad-head"><span>Recently Shipped (Done)</span><span id="c-done"></span></div>
+        <div id="q-done"></div>
+      </div>
+    </section>
+  </div>
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let filterSlug = "all";
+
+  function render() {
+    document.getElementById("proj-strip").innerHTML =
+      `<div class="p-chip ${filterSlug === "all" ? "active" : ""}" onclick="setF('all')"><strong>ALL PROJECTS</strong></div>` +
+      projects.map(p => {
+        const s = H.projectStats(p.slug);
+        const bad = s.openBugs.length + s.blocked.length > 0;
+        return `<div class="p-chip ${filterSlug === p.slug ? "active" : ""}" onclick="setF('${p.slug}')">
+          <span class="${bad ? "dot-bad" : "dot-ok"}"></span>
+          <strong>${p.name}</strong>
+          <span class="mono">${p.version}</span>
+          ${bad ? `<span class="mono" style="color:${filterSlug === p.slug ? "#fca5a5" : "var(--red)"};">${s.openBugs.length}B/${s.blocked.length}BLK</span>` : `<span class="mono" style="color:var(--green);">OK</span>`}
+        </div>`;
+      }).join("");
+
+    const scoped = filterSlug === "all" ? items : H.byProject(filterSlug);
+    const nonGoal = scoped.filter(i => i.type !== "goal");
+    const urgent = nonGoal.filter(i => (i.type === "bug" && i.status !== "done") || i.status === "blocked");
+
+    document.getElementById("urgent").innerHTML = `
+      <div class="alert-title">
+        <span>ATTENTION REQUIRED NOW &mdash; ${urgent.length} BUGS &amp; BLOCKERS</span>
+        <span class="mono">PRIORITY: FIX BEFORE NEW FEATURES</span>
+      </div>
+      <div class="urgent-grid">
+        ${urgent.length ? urgent.map(i => {
+          const parent = H.byId(i.parentId);
+          const blocks = (i.links || []).filter(l => l.rel === "blocks").map(l => H.byId(l.to)).filter(Boolean);
+          return `
+            <div class="urgent-card crit">
+              <div class="u-top">
+                <span class="u-tag">${i.type === "bug" ? "BUG " + i.priority.toUpperCase() : "BLOCKED"}</span>
+                <span>${i.project} #${i.id}</span>
+              </div>
+              <div class="u-title">${i.title}</div>
+              <div style="font-size:12.5px; color:#333;">${i.body}</div>
+              ${blocks.length ? `<div class="u-impact">BLOCKS: #${blocks[0].id} ${blocks[0].title}</div>`
+                : parent ? `<div class="u-impact">AFFECTS: #${parent.id} ${parent.title}</div>` : ""}
+            </div>
+          `;
+        }).join("") : `<div style="font-weight:800;">ZERO BUGS OR BLOCKERS IN THIS SCOPE. SHIP IT.</div>`}
+      </div>
+    `;
+
+    const fill = (id, countId, list) => {
+      document.getElementById(countId).textContent = list.length;
+      document.getElementById(id).innerHTML = list.length ? list.map(i => `
+        <div class="q-item">
+          <div>
+            <span class="mono" style="font-weight:700;">#${i.id}</span>
+            <span class="mono" style="background:#e5e3db; padding:1px 4px; margin:0 4px;">${i.type}</span>
+            <strong>${i.title}</strong>
+          </div>
+          <span class="mono" style="white-space:nowrap; color:#555;">${i.project}</span>
+        </div>
+      `).join("") : `<div class="q-item" style="color:#666;">Empty</div>`;
+    };
+
+    fill("q-wip", "c-wip", nonGoal.filter(i => i.status === "wip"));
+    fill("q-todo", "c-todo", nonGoal.filter(i => i.status === "todo" && i.type !== "bug"));
+    fill("q-idea", "c-idea", scoped.filter(i => i.status === "idea"));
+    fill("q-done", "c-done", nonGoal.filter(i => i.status === "done"));
+  }
+
+  window.setF = (s) => { filterSlug = s; render(); };
+  render();
+</script>
+</body>
+</html>

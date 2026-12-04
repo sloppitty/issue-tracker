@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 Linear-Style Issue Workbench — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #0f1014;
+    --sidebar: #14161c;
+    --surface: #181a21;
+    --hover: #20232d;
+    --line: #252834;
+    --text: #e6e8ef;
+    --muted: #8a90a2;
+    --indigo: #6e7bf2;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --green: #22c55e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font-size: 13.5px;
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 230px 1fr 340px;
+    overflow: hidden;
+  }
+  .sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow: auto;
+  }
+  .ws-head { padding: 4px 10px; font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .ws-dot { width: 10px; height: 10px; border-radius: 3px; background: var(--indigo); }
+  .nav-sec-label { font-size: 11px; color: var(--muted); padding: 0 10px 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  .nav-btn {
+    width: 100%; text-align: left; background: transparent; border: none; color: #c7cbd8;
+    padding: 7px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font: inherit;
+  }
+  .nav-btn:hover { background: var(--hover); }
+  .nav-btn.active { background: #232736; color: #fff; font-weight: 500; }
+  .cnt { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .cnt-red { color: #f87171; background: rgba(239,68,68,0.14); padding: 1px 6px; border-radius: 99px; }
+
+  .center { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .center-top {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line);
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .center-top h1 { font-size: 16px; font-weight: 600; }
+  .pills { display: flex; gap: 6px; }
+  .pill {
+    font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--muted); cursor: pointer;
+  }
+  .pill.active { border-color: var(--indigo); color: #fff; background: rgba(110,123,242,0.14); }
+  .summary-strip {
+    padding: 10px 20px;
+    background: #13151b;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .list-wrap { overflow: auto; flex: 1; padding-bottom: 70px; }
+  .group-head {
+    padding: 10px 20px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: #12141a;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 20px 52px 1fr auto auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 20px;
+    border-bottom: 1px solid rgba(37,40,52,0.65);
+    cursor: pointer;
+  }
+  .row:hover { background: var(--surface); }
+  .row.selected { background: rgba(110,123,242,0.12); }
+  .id-col { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+  .title-col { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub-tag {
+    font-size: 11px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted);
+  }
+  .sub-tag.bug { border-color: rgba(239,68,68,0.45); color: #fca5a5; background: rgba(239,68,68,0.1); }
+  .sub-tag.feat { border-color: rgba(110,123,242,0.45); color: #a5b4fc; }
+  .sub-tag.goal { border-color: rgba(34,197,94,0.45); color: #86efac; }
+
+  .inspector {
+    background: var(--sidebar);
+    border-left: 1px solid var(--line);
+    padding: 18px;
+    overflow: auto;
+    padding-bottom: 74px;
+  }
+  .ins-id { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .ins-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; line-height: 1.35; }
+  .ins-body { font-size: 13px; color: #b4bacb; line-height: 1.55; margin-bottom: 18px; }
+  .prop-grid { display: grid; grid-template-columns: 90px 1fr; row-gap: 8px; font-size: 12.5px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .prop-k { color: var(--muted); }
+  .ev-item { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .dot-wip { border: 2px solid var(--amber); background: linear-gradient(90deg, var(--amber) 50%, transparent 50%); }
+  .dot-done { background: var(--green); }
+  .dot-blocked { background: var(--red); }
+  .dot-todo { border: 2px solid var(--muted); }
+  .dot-idea { border: 2px dashed var(--muted); }
+  @media (max-width: 1020px) { body { grid-template-columns: 200px 1fr; } .inspector { display: none; } }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="ws-head"><span class="ws-dot"></span> Tracker</div>
+    <div>
+      <div class="nav-sec-label">Views</div>
+      <button class="nav-btn active" data-view="all" onclick="setView('all')"><span>All Active</span><span class="cnt" id="cnt-all"></span></button>
+      <button class="nav-btn" data-view="bugs" onclick="setView('bugs')"><span>Bugs to Tackle</span><span class="cnt cnt-red" id="cnt-bugs"></span></button>
+      <button class="nav-btn" data-view="wip" onclick="setView('wip')"><span>In Progress</span><span class="cnt" id="cnt-wip"></span></button>
+      <button class="nav-btn" data-view="roadmap" onclick="setView('roadmap')"><span>Goals &amp; Missing</span><span class="cnt" id="cnt-road"></span></button>
+    </div>
+    <div>
+      <div class="nav-sec-label">Projects</div>
+      <div id="proj-nav"></div>
+    </div>
+  </aside>
+
+  <main class="center">
+    <div class="center-top">
+      <h1 id="view-title">All Active</h1>
+      <div class="pills">
+        <button class="pill active" onclick="setGroup('status', this)">Group: Status</button>
+        <button class="pill" onclick="setGroup('project', this)">Group: Project</button>
+      </div>
+    </div>
+    <div class="summary-strip" id="summary-strip"></div>
+    <div class="list-wrap" id="list-wrap"></div>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let currentView = "all";
+  let groupBy = "status";
+  let selectedId = 104;
+
+  function filteredItems() {
+    if (currentView === "all") return items.filter(i => i.type !== "goal");
+    if (currentView === "bugs") return items.filter(i => i.type === "bug" && i.status !== "done");
+    if (currentView === "wip") return items.filter(i => i.status === "wip" && i.type !== "goal");
+    if (currentView === "roadmap") return items.filter(i => i.type === "goal" || i.status === "todo" || i.status === "idea");
+    return H.byProject(currentView);
+  }
+
+  function renderSidebar() {
+    document.getElementById("cnt-all").textContent = items.filter(i => i.type !== "goal").length;
+    document.getElementById("cnt-bugs").textContent = items.filter(i => i.type === "bug" && i.status !== "done").length;
+    document.getElementById("cnt-wip").textContent = items.filter(i => i.status === "wip" && i.type !== "goal").length;
+    document.getElementById("cnt-road").textContent = items.filter(i => i.status === "todo" || i.status === "idea").length;
+    document.getElementById("proj-nav").innerHTML = projects.map(p => {
+      const s = H.projectStats(p.slug);
+      return `
+        <button class="nav-btn ${currentView === p.slug ? "active" : ""}" onclick="setView('${p.slug}')">
+          <span>${p.name}</span>
+          <span class="cnt">${p.version}${s.openBugs.length ? ` · <span style="color:#f87171">${s.openBugs.length}b</span>` : ""}</span>
+        </button>
+      `;
+    }).join("");
+    document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === currentView));
+  }
+
+  function renderList() {
+    const list = filteredItems();
+    const pObj = projects.find(p => p.slug === currentView);
+    document.getElementById("view-title").textContent = pObj ? `${pObj.name} (${pObj.version})` :
+      ({ all: "All Items", bugs: "Bugs to Tackle", wip: "In Progress", roadmap: "Goals & Missing Work" }[currentView]);
+
+    document.getElementById("summary-strip").innerHTML = pObj
+      ? `<span>${pObj.summary}</span><span style="white-space:nowrap; color:#a5b4fc;">brief: ${pObj.tokenBriefSize} tok</span>`
+      : `<span>Showing ${list.length} items across ${projects.length} projects</span><span>host: falcon</span>`;
+
+    const order = ["blocked", "wip", "todo", "idea", "done"];
+    const groups = new Map();
+    for (const item of list) {
+      const k = groupBy === "status" ? item.status : item.project;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(item);
+    }
+    const keys = groupBy === "status" ? order.filter(k => groups.has(k)) : [...groups.keys()];
+
+    document.getElementById("list-wrap").innerHTML = keys.map(k => `
+      <div class="group-head">
+        ${groupBy === "status" ? `<span class="dot dot-${k}"></span>` : ""}
+        <span style="text-transform:capitalize;">${k}</span>
+        <span style="opacity:0.5;">${groups.get(k).length}</span>
+      </div>
+      ${groups.get(k).map(i => {
+        const linkedBugs = H.linkedBugsFor(i.id).filter(b => b.status !== "done");
+        return `
+          <div class="row ${i.id === selectedId ? "selected" : ""}" onclick="selectItem(${i.id})">
+            <span class="dot dot-${i.status}"></span>
+            <span class="id-col">#${i.id}</span>
+            <span class="title-col">${i.title}</span>
+            <span class="sub-tag ${i.type === "bug" ? "bug" : i.type === "feature" ? "feat" : i.type === "goal" ? "goal" : ""}">${i.type}${linkedBugs.length ? ` · ${linkedBugs.length} bug` : ""}</span>
+            <span class="id-col">${i.project}</span>
+          </div>
+        `;
+      }).join("")}
+    `).join("");
+  }
+
+  function renderInspector() {
+    const i = H.byId(selectedId) || items[0];
+    const parent = H.byId(i.parentId);
+    const bugs = H.linkedBugsFor(i.id);
+    const kids = H.childrenOf(i.id);
+    document.getElementById("inspector").innerHTML = `
+      <div class="ins-id">${i.project} / #${i.id} &middot; ${i.type.toUpperCase()}</div>
+      <div class="ins-title">${i.title}</div>
+      <div class="ins-body">${i.body}</div>
+      <div class="prop-grid">
+        <span class="prop-k">Status</span><span style="text-transform:capitalize;">${i.status}</span>
+        <span class="prop-k">Priority</span><span>${i.priority.toUpperCase()}</span>
+        <span class="prop-k">Updated</span><span>${i.updatedAt} by ${i.agent}</span>
+        <span class="prop-k">Parent</span><span>${parent ? `<a href="#" style="color:#a5b4fc" onclick="selectItem(${parent.id});return false;">#${parent.id} ${parent.title}</a>` : "None"}</span>
+      </div>
+      ${bugs.length ? `
+        <div class="nav-sec-label" style="padding-left:0;">Linked Bugs</div>
+        ${bugs.map(b => `<div class="ev-item" style="cursor:pointer; color:#fca5a5;" onclick="selectItem(${b.id})">#${b.id} ${b.title} (${b.status})</div>`).join("")}
+      ` : ""}
+      ${kids.length ? `
+        <div class="nav-sec-label" style="padding-left:0; margin-top:14px;">Child Items</div>
+        ${kids.map(c => `<div class="ev-item" style="cursor:pointer;" onclick="selectItem(${c.id})">#${c.id} [${c.status}] ${c.title}</div>`).join("")}
+      ` : ""}
+      <div class="nav-sec-label" style="padding-left:0; margin-top:16px;">Activity Log</div>
+      ${(i.events || []).map(e => `
+        <div class="ev-item">
+          <div style="color:var(--muted); font-size:11px;">${e.by} &middot; ${e.at}</div>
+          <div>${e.text}</div>
+        </div>
+      `).join("") || `<div style="color:var(--muted); font-size:12px;">No events logged.</div>`}
+    `;
+  }
+
+  window.setView = (v) => { currentView = v; renderSidebar(); renderList(); };
+  window.setGroup = (g, btn) => {
+    groupBy = g;
+    document.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    renderList();
+  };
+  window.selectItem = (id) => { selectedId = id; renderList(); renderInspector(); };
+  renderSidebar(); renderList(); renderInspector();
+</script>
+</body>
+</html>

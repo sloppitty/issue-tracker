@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 Ultra-Dense Swiss Ledger — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --sub: #f8fafc;
+    --line: #e2e8f0;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --red: #dc2626;
+    --amber: #d97706;
+    --green: #059669;
+    --blue: #2563eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    font-size: 12.5px;
+    padding: 16px 20px 80px;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px; flex-wrap: wrap; }
+  .hdr h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  input, select {
+    border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 8px; font-size: 12px; background: #fff; color: var(--ink);
+  }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+  th {
+    text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); background: var(--sub); border-top: 1px solid var(--line); border-bottom: 1px solid #cbd5e1;
+    padding: 6px 8px; white-space: nowrap;
+  }
+  td {
+    border-bottom: 1px solid var(--line);
+    padding: 6px 8px;
+    vertical-align: middle;
+  }
+  tr.data-row:hover { background: #f1f5f9; cursor: pointer; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+  .st-done { color: var(--green); }
+  .st-wip { color: var(--amber); font-weight: 600; }
+  .st-blocked { color: var(--red); font-weight: 700; }
+  .st-todo, .st-idea { color: var(--muted); }
+  .type-b { font-size: 10.5px; padding: 1px 5px; border-radius: 3px; font-weight: 600; text-transform: uppercase; }
+  .t-bug { background: #fee2e2; color: var(--red); }
+  .t-feature { background: #dbeafe; color: var(--blue); }
+  .t-goal { background: #ede9fe; color: #6d28d9; }
+  .t-task { background: #f1f5f9; color: #475569; }
+  .expand-row td { background: #f8fafc; padding: 10px 16px; color: #334155; }
+  .sec-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 14px 0 6px; }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <h1>Project &amp; Issue Ledger</h1>
+    <div class="filters">
+      <input id="q" placeholder="Search title, #id, summary..." oninput="renderItems()">
+      <select id="f-proj" onchange="renderItems()"></select>
+      <select id="f-type" onchange="renderItems()">
+        <option value="">All types</option>
+        <option value="goal">Goal</option>
+        <option value="feature">Feature</option>
+        <option value="task">Task</option>
+        <option value="bug">Bug</option>
+      </select>
+      <select id="f-status" onchange="renderItems()">
+        <option value="">All statuses</option>
+        <option value="blocked">Blocked</option>
+        <option value="wip">WIP</option>
+        <option value="todo">Todo</option>
+        <option value="idea">Idea</option>
+        <option value="done">Done</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="sec-label">Projects Overview (click row to filter ledger)</div>
+  <table>
+    <thead>
+      <tr><th>Project</th><th>Version</th><th>Host</th><th>Done</th><th>WIP</th><th>Bugs</th><th>Brief</th><th>AI Summary</th><th>Updated</th></tr>
+    </thead>
+    <tbody id="proj-tbody"></tbody>
+  </table>
+
+  <div class="sec-label">Unified Items Ledger (click row to expand body &amp; events)</div>
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Project</th><th>Type</th><th>Status</th><th>Pri</th><th>Title</th><th>Linked / Parent</th><th>Agent</th><th>Updated</th></tr>
+    </thead>
+    <tbody id="item-tbody"></tbody>
+  </table>
+
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let expandedId = null;
+
+  document.getElementById("f-proj").innerHTML =
+    `<option value="">All projects</option>` +
+    projects.map(p => `<option value="${p.slug}">${p.name}</option>`).join("");
+
+  function renderProjects() {
+    document.getElementById("proj-tbody").innerHTML = projects.map(p => {
+      const s = H.projectStats(p.slug);
+      return `
+        <tr class="data-row" onclick="filterProj('${p.slug}')">
+          <td><strong>${p.name}</strong></td>
+          <td class="mono">${p.version} &rarr; ${p.nextVersion}</td>
+          <td class="mono" style="color:var(--muted);">${p.host}</td>
+          <td class="mono">${s.done}/${s.total} (${s.pct}%)</td>
+          <td class="mono" style="color:${s.wip.length ? "var(--amber)" : "var(--muted)"}; font-weight:700;">${s.wip.length}</td>
+          <td class="mono" style="color:${s.openBugs.length ? "var(--red)" : "var(--green)"}; font-weight:700;">${s.openBugs.length}</td>
+          <td class="mono">${p.tokenBriefSize}t</td>
+          <td style="max-width:440px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#475569;">${p.summary}</td>
+          <td class="mono" style="color:var(--muted);">${p.lastActivity}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function renderItems() {
+    const q = document.getElementById("q").value.trim().toLowerCase();
+    const fp = document.getElementById("f-proj").value;
+    const ft = document.getElementById("f-type").value;
+    const fs = document.getElementById("f-status").value;
+
+    const list = items.filter(i => {
+      if (fp && i.project !== fp) return false;
+      if (ft && i.type !== ft) return false;
+      if (fs && i.status !== fs) return false;
+      if (q && !`${i.id} ${i.title} ${i.body} ${i.project}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const dotCol = { done: "var(--green)", wip: "var(--amber)", blocked: "var(--red)", todo: "#94a3b8", idea: "#cbd5e1" };
+    document.getElementById("item-tbody").innerHTML = list.map(i => {
+      const linkedBugs = H.linkedBugsFor(i.id).filter(b => b.id !== i.id && b.status !== "done");
+      const relStr = [
+        i.parentId ? `parent:#${i.parentId}` : "",
+        ...(i.links || []).map(l => `${l.rel}:#${l.to}`),
+        linkedBugs.length ? `${linkedBugs.length} bug` : ""
+      ].filter(Boolean).join(" · ");
+
+      return `
+        <tr class="data-row" onclick="toggleExp(${i.id})">
+          <td class="mono">#${i.id}</td>
+          <td class="mono">${i.project}</td>
+          <td><span class="type-b t-${i.type}">${i.type}</span></td>
+          <td class="st-${i.status}"><span class="dot" style="background:${dotCol[i.status]}"></span>${i.status}</td>
+          <td class="mono">${i.priority}</td>
+          <td style="font-weight:${i.type === "goal" ? 700 : 500};">${i.title}</td>
+          <td class="mono" style="color:${linkedBugs.length || i.type === "bug" ? "var(--red)" : "var(--muted)"};">${relStr || "—"}</td>
+          <td class="mono" style="color:var(--muted);">${i.agent}</td>
+          <td class="mono" style="color:var(--muted);">${i.updatedAt}</td>
+        </tr>
+        ${expandedId === i.id ? `
+          <tr class="expand-row"><td colspan="9">
+            <div style="margin-bottom:6px;"><strong>Description:</strong> ${i.body}</div>
+            <div class="mono" style="color:var(--muted);">
+              ${(i.events || []).map(e => `[${e.at} ${e.by}] ${e.text}`).join("   |   ") || "No events recorded"}
+            </div>
+          </td></tr>
+        ` : ""}
+      `;
+    }).join("");
+  }
+
+  window.filterProj = (slug) => {
+    const sel = document.getElementById("f-proj");
+    sel.value = sel.value === slug ? "" : slug;
+    renderItems();
+  };
+  window.toggleExp = (id) => { expandedId = expandedId === id ? null : id; renderItems(); };
+  renderProjects(); renderItems();
+</script>
+</body>
+</html>

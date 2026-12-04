@@ -1,0 +1,400 @@
+//! DTOs and pure helpers shared between the tracker server and its clients.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write;
+
+// ---------- responses ----------
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectStats {
+    pub total: i64,
+    pub done: i64,
+    pub wip: i64,
+    pub blocked: i64,
+    pub open_bugs: i64,
+    pub pct: i64,
+    pub approx_brief_tokens: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDto {
+    pub slug: String,
+    pub name: String,
+    pub repo: String,
+    pub host: String,
+    pub version: String,
+    pub next_version: String,
+    pub focus: String,
+    pub summary: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub stats: ProjectStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemLinkDto {
+    pub to_id: i64,
+    pub relation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventDto {
+    pub id: i64,
+    pub item_id: i64,
+    pub actor: String,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemDto {
+    pub id: i64,
+    pub project_slug: String,
+    pub item_type: String,
+    pub status: String,
+    pub priority: String,
+    pub parent_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+    pub agent: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub links: Vec<ItemLinkDto>,
+    pub events: Vec<EventDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BriefResponse {
+    pub project_slug: String,
+    pub text: String,
+    pub approx_tokens: i64,
+    pub typical_json_tokens: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftProposal {
+    pub item_type: String,
+    pub status: String,
+    pub priority: String,
+    pub parent_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftResponse {
+    pub proposals: Vec<DraftProposal>,
+    pub ai_used: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SummaryRefreshResponse {
+    pub project: ProjectDto,
+    pub ai_used: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthStatusResponse {
+    pub auth_required: bool,
+    pub authenticated: bool,
+}
+
+// ---------- requests ----------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateProject {
+    pub slug: String,
+    pub name: Option<String>,
+    pub repo: Option<String>,
+    pub host: Option<String>,
+    pub version: Option<String>,
+    pub next_version: Option<String>,
+    pub focus: Option<String>,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateProject {
+    pub name: Option<String>,
+    pub repo: Option<String>,
+    pub host: Option<String>,
+    pub version: Option<String>,
+    pub next_version: Option<String>,
+    pub focus: Option<String>,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateItem {
+    pub item_type: String,
+    pub status: Option<String>,
+    pub priority: Option<String>,
+    pub parent_id: Option<i64>,
+    pub title: String,
+    pub body: Option<String>,
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub links: Vec<ItemLinkDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateItem {
+    pub item_type: Option<String>,
+    pub status: Option<String>,
+    pub priority: Option<String>,
+    pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub clear_parent: bool,
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub agent: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEvent {
+    pub body: String,
+    pub actor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftRequest {
+    pub raw_text: String,
+}
+
+// ---------- helpers ----------
+
+/// Canonicalizes git remotes so ssh/https/scp forms compare equal: `github.com/ops/repo`.
+pub fn normalize_repo_url(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(i) = s.find("://") {
+        s = &s[i + 3..];
+    }
+    // Drop `user@` only when it precedes the path.
+    if let Some(at) = s.find('@') {
+        if at < s.find('/').unwrap_or(s.len()) {
+            s = &s[at + 1..];
+        }
+    }
+    let s = s.trim_end_matches('/');
+    let s = s.strip_suffix(".git").unwrap_or(s).trim_end_matches('/');
+
+    let Some(sep) = s.find(['/', ':']) else {
+        return s.to_ascii_lowercase();
+    };
+    let host = s[..sep].to_ascii_lowercase();
+    let mut path = &s[sep + 1..];
+    if s.as_bytes()[sep] == b':' {
+        // `host:22/path` (port) vs `host:path` (scp-style).
+        if let Some((port, rest)) = path.split_once('/') {
+            if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) {
+                path = rest;
+            }
+        }
+    }
+    format!("{host}/{}", path.trim_matches('/'))
+}
+
+/// Rough token count (~4 bytes per token).
+pub fn estimate_tokens(text: &str) -> i64 {
+    (text.len() as i64 / 4).max(1)
+}
+
+/// Item counts for a project. Goals are containers and do not count toward progress.
+/// `approx_brief_tokens` is left at 0 for the caller to fill.
+pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
+    let mut s = ProjectStats::default();
+    for it in items.iter().filter(|i| i.item_type != "goal") {
+        s.total += 1;
+        match it.status.as_str() {
+            "done" => s.done += 1,
+            "wip" => s.wip += 1,
+            "blocked" => s.blocked += 1,
+            _ => {}
+        }
+        if it.item_type == "bug" && it.status != "done" {
+            s.open_bugs += 1;
+        }
+    }
+    if s.total > 0 {
+        s.pct = s.done * 100 / s.total;
+    }
+    s
+}
+
+/// Ultra-compact plain-text project brief for LLM context windows.
+pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
+    let mut sorted: Vec<&ItemDto> = items.iter().collect();
+    sorted.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.id.cmp(&b.id)));
+
+    let mut out = format!(
+        "proj: {} {} -> {}\n",
+        project.slug, project.version, project.next_version
+    );
+    if !project.focus.is_empty() {
+        let _ = writeln!(out, "focus: {}", project.focus);
+    }
+    if !project.summary.is_empty() {
+        let _ = writeln!(out, "summary: {}", project.summary);
+    }
+
+    let mut section = |name: &str, rows: Vec<String>| {
+        if !rows.is_empty() {
+            let _ = writeln!(out, "{name}:");
+            for r in rows {
+                let _ = writeln!(out, "  {r}");
+            }
+        }
+    };
+    let typed = |i: &&ItemDto| format!("#{} [{} {}] {}", i.id, i.priority, i.item_type, i.title);
+    let with_status = |st: &str| -> Vec<String> {
+        sorted.iter().filter(|i| i.status == st).map(typed).collect()
+    };
+
+    section("blocked", with_status("blocked"));
+    section("wip", with_status("wip"));
+    // Blocked/wip bugs are already listed above.
+    section(
+        "bugs",
+        sorted
+            .iter()
+            .filter(|i| i.item_type == "bug" && matches!(i.status.as_str(), "todo" | "idea"))
+            .map(|i| {
+                let mut row = format!("#{} [{}] {}", i.id, i.priority, i.title);
+                if let Some(p) = i.parent_id {
+                    let _ = write!(row, " -> #{p}");
+                }
+                row
+            })
+            .collect(),
+    );
+    section(
+        "next",
+        sorted
+            .iter()
+            .filter(|i| i.status == "todo" && i.item_type != "bug" && i.item_type != "goal")
+            .take(5)
+            .map(typed)
+            .collect(),
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_repo_urls() {
+        let want = "github.com/ops/repo";
+        for raw in [
+            "git@github.com:ops/repo.git",
+            "ssh://git@github.com:22/ops/repo.git",
+            "https://github.com/ops/repo.git",
+            "https://github.com/ops/repo/",
+            "https://GitHub.COM/ops/repo",
+            "  github.com/ops/repo.git/ ",
+            "http://user:pw@github.com/ops/repo",
+            "github.com/ops/repo",
+        ] {
+            assert_eq!(normalize_repo_url(raw), want, "input: {raw}");
+        }
+        assert_eq!(normalize_repo_url(""), "");
+    }
+
+    fn item(id: i64, ty: &str, status: &str, prio: &str, parent: Option<i64>) -> ItemDto {
+        ItemDto {
+            id,
+            project_slug: "demo".into(),
+            item_type: ty.into(),
+            status: status.into(),
+            priority: prio.into(),
+            parent_id: parent,
+            title: format!("item {id}"),
+            body: String::new(),
+            agent: "human".into(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            links: vec![],
+            events: vec![],
+        }
+    }
+
+    fn project(focus: &str) -> ProjectDto {
+        ProjectDto {
+            slug: "demo".into(),
+            name: "Demo".into(),
+            repo: String::new(),
+            host: String::new(),
+            version: "v0.1.0".into(),
+            next_version: "v0.2.0".into(),
+            focus: focus.into(),
+            summary: String::new(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            stats: ProjectStats::default(),
+        }
+    }
+
+    #[test]
+    fn formats_compact_brief() {
+        let items = vec![
+            item(1, "goal", "wip", "p1", None),
+            item(2, "feature", "todo", "p3", Some(1)),
+            item(3, "task", "blocked", "p2", Some(2)),
+            item(4, "bug", "todo", "p1", Some(2)),
+            item(5, "task", "todo", "p1", None),
+            item(6, "task", "done", "p1", None),
+            item(7, "goal", "todo", "p1", None),
+        ];
+        let brief = format_brief(&project("ship auth"), &items);
+        assert_eq!(
+            brief,
+            "proj: demo v0.1.0 -> v0.2.0\n\
+             focus: ship auth\n\
+             blocked:\n  #3 [p2 task] item 3\n\
+             wip:\n  #1 [p1 goal] item 1\n\
+             bugs:\n  #4 [p1] item 4 -> #2\n\
+             next:\n  #5 [p1 task] item 5\n  #2 [p3 feature] item 2\n"
+        );
+    }
+
+    #[test]
+    fn brief_omits_empty_sections() {
+        assert_eq!(format_brief(&project(""), &[]), "proj: demo v0.1.0 -> v0.2.0\n");
+    }
+
+    #[test]
+    fn next_is_capped_at_five() {
+        let items: Vec<_> = (1..=8).map(|i| item(i, "task", "todo", "p2", None)).collect();
+        let brief = format_brief(&project(""), &items);
+        assert_eq!(brief.lines().filter(|l| l.starts_with("  #")).count(), 5);
+    }
+
+    #[test]
+    fn stats_exclude_goals() {
+        let items = vec![
+            item(1, "goal", "done", "p1", None),
+            item(2, "task", "done", "p2", None),
+            item(3, "task", "wip", "p2", None),
+            item(4, "bug", "blocked", "p1", None),
+            item(5, "bug", "done", "p1", None),
+        ];
+        let s = project_stats(&items);
+        assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (4, 2, 1, 1, 1, 50));
+    }
+
+    #[test]
+    fn estimates_tokens() {
+        assert_eq!(estimate_tokens(""), 1);
+        assert_eq!(estimate_tokens(&"x".repeat(40)), 10);
+    }
+}

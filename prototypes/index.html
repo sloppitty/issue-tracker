@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Issue Tracker Dashboard — 10 Radically Different Prototypes</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --card: #131722;
+    --line: #232a3b;
+    --text: #eef2f8;
+    --muted: #8b95ab;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    padding: 36px 24px 72px;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header { margin-bottom: 30px; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+  h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 14.5px; max-width: 720px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 16px;
+  }
+  a.card {
+    display: flex;
+    flex-direction: column;
+    text-decoration: none;
+    color: inherit;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: transform 0.14s, border-color 0.14s;
+  }
+  a.card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .swatch {
+    height: 78px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    border-bottom: 1px solid var(--line);
+  }
+  .body { padding: 15px 16px 18px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .num { font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent); font-weight: 700; }
+  .title { font-size: 16px; font-weight: 700; }
+  .desc { font-size: 13px; color: var(--muted); flex: 1; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,0.06); color: #cbd5e1; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>10 Dashboard Prototypes</h1>
+      <p class="sub">
+        Every prototype runs on the same mock dataset of 5 projects, roadmap goals, features, tasks, linked bugs, versions, and rolling AI summaries.
+        Open any layout and use the floating switcher at the bottom-right or Alt+Left/Right to flip between them.
+      </p>
+    </header>
+    <div class="grid" id="grid"></div>
+  </div>
+<script>
+  const ITEMS = [
+    {
+      num: "01", file: "01-mission-grid.html", title: "Tactical Control Wallboard",
+      desc: "Dark ops telemetry grid with fleet KPIs, project health bars, live agent event stream, and a click-to-inspect roadmap + linked bugs panel.",
+      tags: ["Dark", "Wallboard", "Live Event Feed"],
+      bg: "linear-gradient(135deg,#07090d,#0e1726)", fg: "#06b6d4", vibe: "OPS // NOC"
+    },
+    {
+      num: "02", file: "02-editorial-digest.html", title: "Morning Briefing Digest",
+      desc: "Warm paper newspaper layout built around reading AI-generated project summaries over coffee, with an urgent bug ledger and rough-note intake.",
+      tags: ["Light Paper", "Serif", "Calm Summary"],
+      bg: "linear-gradient(135deg,#f7f3eb,#e7decb)", fg: "#1c1917", vibe: "EDITORIAL"
+    },
+    {
+      num: "03", file: "03-terminal-tui.html", title: "Pure Terminal TUI",
+      desc: "Keyboard-first btop/k9s split panes with ASCII roadmap trees, j/k navigation, b for bugs-only, and the exact trk brief output agents read.",
+      tags: ["Terminal", "Keyboard j/k", "ASCII Tree"],
+      bg: "linear-gradient(135deg,#050806,#0f2316)", fg: "#4ade80", vibe: "TUI // ASCII"
+    },
+    {
+      num: "04", file: "04-linear-workbench.html", title: "Issue Workbench",
+      desc: "Linear-inspired three-pane dark tool: project & smart-view sidebar, grouped status/project list with bug pills, and a full right-hand inspector.",
+      tags: ["Dark Slate", "3-Pane", "Triage"],
+      bg: "linear-gradient(135deg,#0f1014,#1f2338)", fg: "#a5b4fc", vibe: "WORKBENCH"
+    },
+    {
+      num: "05", file: "05-roadmap-gantt.html", title: "Architectural Roadmap Spine",
+      desc: "Release-centric blueprint view showing shipped version -> target version, segmented milestone progress bars, and bugs dangling under each feature.",
+      tags: ["Blueprint Light", "Milestones", "Releases"],
+      bg: "linear-gradient(135deg,#f5f7fb,#dbeafe)", fg: "#1d4ed8", vibe: "ROADMAP"
+    },
+    {
+      num: "06", file: "06-bug-triage-radar.html", title: "Blocker & Bug Radar",
+      desc: "Swiss brutalist exception-first board. Screams about broken and blocked work in hazard yellow & red at the top, with a 2x2 status quadrant below.",
+      tags: ["Brutalist", "Exception-First", "High Contrast"],
+      bg: "linear-gradient(135deg,#facc15,#eae8e1)", fg: "#111111", vibe: "TRIAGE"
+    },
+    {
+      num: "07", file: "07-kanban-flow.html", title: "Multi-Project Swimlane Kanban",
+      desc: "Visual flow columns from Idea to Done. Toggle between project swimlanes and one combined board, and click cards to test moving statuses.",
+      tags: ["Nordic Light", "Swimlanes", "Interactive Move"],
+      bg: "linear-gradient(135deg,#eef2f6,#cbd5e1)", fg: "#0f172a", vibe: "KANBAN"
+    },
+    {
+      num: "08", file: "08-spatial-graph.html", title: "Dependency & Feature Graph",
+      desc: "Interactive SVG bezier relationship map connecting Goals -> Features -> Tasks -> Linked Bugs. Click any node to isolate its exact chain.",
+      tags: ["Node Graph", "Visual Links", "Interactive"],
+      bg: "linear-gradient(135deg,#0b1017,#1e1b4b)", fg: "#a78bfa", vibe: "GRAPH"
+    },
+    {
+      num: "09", file: "09-spreadsheet-ledger.html", title: "Ultra-Dense Swiss Ledger",
+      desc: "Maximum data per pixel. Compact project summary matrix on top plus a searchable, filterable, expandable single-table ledger of every item.",
+      tags: ["Crisp White", "Max Density", "Search + Filter"],
+      bg: "linear-gradient(135deg,#ffffff,#e2e8f0)", fg: "#0f172a", vibe: "LEDGER"
+    },
+    {
+      num: "10", file: "10-split-inbox-ai.html", title: "Human + Local AI Studio",
+      desc: "Warm dark three-column workspace pairing project pulse and bugs with a live Local AI Rough-Note Drafter and a trk brief token-savings meter.",
+      tags: ["Warm Dark", "Local AI Draft", "Token Meter"],
+      bg: "linear-gradient(135deg,#141312,#362519)", fg: "#e08e45", vibe: "AI STUDIO"
+    }
+  ];
+
+  document.getElementById("grid").innerHTML = ITEMS.map(x => `
+    <a class="card" href="${x.file}">
+      <div class="swatch" style="background:${x.bg}; color:${x.fg};">
+        <span style="font-weight:800; font-size:13px;">${x.vibe}</span>
+        <span>${x.file}</span>
+      </div>
+      <div class="body">
+        <div class="num">PROTOTYPE ${x.num}</div>
+        <div class="title">${x.title}</div>
+        <div class="desc">${x.desc}</div>
+        <div class="tags">${x.tags.map(t => `<span class="tag">${t}</span>`).join("")}</div>
+      </div>
+    </a>
+  `).join("");
+</script>
+</body>
+</html>

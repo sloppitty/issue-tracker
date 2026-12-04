@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 Terminal TUI — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #050806;
+    --fg: #c8f7c5;
+    --dim: #527359;
+    --green: #4ade80;
+    --amber: #facc15;
+    --red: #f87171;
+    --cyan: #38bdf8;
+    --border: #23422b;
+    --sel-bg: #122b1a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.4;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .status-top {
+    background: #0d1c12;
+    border-bottom: 1px solid var(--border);
+    padding: 5px 12px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .panes {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 42% 58%;
+    grid-template-rows: 52% 48%;
+    gap: 8px;
+    padding: 8px;
+    min-height: 0;
+  }
+  .pane {
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+    padding: 14px 10px 8px;
+  }
+  .pane-title {
+    position: absolute;
+    top: -9px;
+    left: 10px;
+    background: var(--bg);
+    padding: 0 6px;
+    color: var(--cyan);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .pane-body { overflow: auto; flex: 1; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--border); padding: 2px 6px; }
+  td { padding: 4px 6px; cursor: pointer; white-space: nowrap; }
+  tr.selected td { background: var(--sel-bg); color: #fff; }
+  .g { color: var(--green); }
+  .y { color: var(--amber); }
+  .r { color: var(--red); }
+  .c { color: var(--cyan); }
+  .d { color: var(--dim); }
+  .tree-line { padding: 2px 4px; cursor: pointer; white-space: pre; }
+  .tree-line:hover, .tree-line.active { background: var(--sel-bg); }
+  .status-bot {
+    background: #0d1c12;
+    border-top: 1px solid var(--border);
+    padding: 5px 12px 5px 12px;
+    display: flex;
+    gap: 18px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .key { color: var(--amber); font-weight: 700; }
+  pre { white-space: pre-wrap; word-break: break-word; }
+  @media (max-width: 900px) {
+    body { height: auto; overflow: auto; }
+    .panes { grid-template-columns: 1fr; grid-template-rows: auto; }
+  }
+</style>
+</head>
+<body>
+  <div class="status-top">
+    <div><span class="g">trk-tui</span> v0.1.0 &nbsp;<span class="d">@ falcon.tail1bb842.ts.net</span></div>
+    <div id="top-stats"></div>
+  </div>
+  <div class="panes">
+    <section class="pane">
+      <div class="pane-title">[1] PROJECTS (j/k)</div>
+      <div class="pane-body">
+        <table>
+          <thead><tr><th>PROJECT</th><th>VER</th><th>HOST</th><th>WIP</th><th>BUG</th><th>DONE</th></tr></thead>
+          <tbody id="proj-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="pane">
+      <div class="pane-title">[2] ROADMAP TREE &amp; LINKED BUGS</div>
+      <div class="pane-body" id="tree-body"></div>
+    </section>
+    <section class="pane">
+      <div class="pane-title">[3] EXACT LLM BRIEF OUTPUT (`trk brief`)</div>
+      <div class="pane-body"><pre id="brief-pre"></pre></div>
+    </section>
+    <section class="pane">
+      <div class="pane-title">[4] ITEM INSPECTOR / AGENT LOG</div>
+      <div class="pane-body" id="log-body"></div>
+    </section>
+  </div>
+  <div class="status-bot">
+    <span><span class="key">j/k</span> switch project</span>
+    <span><span class="key">click</span> inspect item</span>
+    <span><span class="key">b</span> toggle bugs-only</span>
+    <span id="mode-flag" class="c">MODE: ALL</span>
+  </div>
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let projIdx = 0;
+  let selectedItemId = null;
+  let bugsOnly = false;
+
+  function statusGlyph(s, type) {
+    if (type === "bug" && s !== "done") return `<span class="r">[BUG]</span>`;
+    if (s === "done") return `<span class="g">[OK ]</span>`;
+    if (s === "wip") return `<span class="y">[WIP]</span>`;
+    if (s === "blocked") return `<span class="r">[BLK]</span>`;
+    if (s === "idea") return `<span class="d">[IDA]</span>`;
+    return `<span class="c">[TOD]</span>`;
+  }
+
+  function render() {
+    const p = projects[projIdx];
+    const openBugsTotal = items.filter(i => i.type === "bug" && i.status !== "done").length;
+    const wipTotal = items.filter(i => i.status === "wip" && i.type !== "goal").length;
+    document.getElementById("top-stats").innerHTML =
+      `WIP:<span class="y">${wipTotal}</span> BUGS:<span class="r">${openBugsTotal}</span> PROJS:<span class="g">${projects.length}</span>`;
+
+    document.getElementById("proj-rows").innerHTML = projects.map((pr, idx) => {
+      const s = H.projectStats(pr.slug);
+      return `
+        <tr class="${idx === projIdx ? "selected" : ""}" onclick="pickProj(${idx})">
+          <td>${idx === projIdx ? ">" : " "} ${pr.name}</td>
+          <td class="g">${pr.version}</td>
+          <td class="d">${pr.host}</td>
+          <td class="${s.wip.length ? "y" : "d"}">${s.wip.length}</td>
+          <td class="${s.openBugs.length ? "r" : "d"}">${s.openBugs.length}</td>
+          <td>${s.done}/${s.total}</td>
+        </tr>
+      `;
+    }).join("");
+
+    const pItems = H.byProject(p.slug);
+    const goals = pItems.filter(i => i.type === "goal");
+    let lines = [];
+    for (const g of goals) {
+      const pr = H.goalProgress(g.id);
+      lines.push(`<div class="tree-line ${selectedItemId === g.id ? "active" : ""}" onclick="pickItem(${g.id})"><span class="c">GOAL #${g.id}</span> ${g.title} <span class="g">[${pr.done}/${pr.total} ${pr.pct}%]</span></div>`);
+      const kids = H.childrenOf(g.id);
+      kids.forEach((k, i) => {
+        const isLast = i === kids.length - 1;
+        const sub = H.childrenOf(k.id);
+        if (!bugsOnly || k.type === "bug" || sub.some(x => x.type === "bug")) {
+          lines.push(`<div class="tree-line ${selectedItemId === k.id ? "active" : ""}" onclick="pickItem(${k.id})">${isLast ? "└── " : "├── "}${statusGlyph(k.status, k.type)} <span class="d">#${k.id}</span> ${k.title}</div>`);
+        }
+        sub.forEach((c, j) => {
+          if (bugsOnly && c.type !== "bug") return;
+          const pref = isLast ? "    " : "│   ";
+          const br = j === sub.length - 1 ? "└── " : "├── ";
+          const blk = (c.links || []).some(l => l.rel === "blocks") ? ` <span class="r">BLOCKS #${k.id}</span>` : "";
+          lines.push(`<div class="tree-line ${selectedItemId === c.id ? "active" : ""}" onclick="pickItem(${c.id})">${pref}${br}${statusGlyph(c.status, c.type)} <span class="d">#${c.id}</span> ${c.title}${blk}</div>`);
+        });
+      });
+    }
+    document.getElementById("tree-body").innerHTML = lines.join("");
+    document.getElementById("brief-pre").textContent =
+      `$ trk brief -p ${p.slug}   # ${p.tokenBriefSize} tokens\n\n` + H.renderBrief(p.slug);
+
+    const item = H.byId(selectedItemId);
+    if (item && item.project === p.slug) {
+      document.getElementById("log-body").innerHTML = `
+        <div class="c">#${item.id} [${item.type}/${item.status}/${item.priority}] ${item.title}</div>
+        <div style="margin:6px 0 10px; color:#d1fae5;">${item.body}</div>
+        <div class="d">--- append-only events ---</div>
+        ${(item.events || []).map(e => `<div><span class="d">${e.at}</span> <span class="y">${e.by}</span> ${e.text}</div>`).join("") || `<div class="d">(no events yet)</div>`}
+      `;
+    } else {
+      const evs = H.allRecentEvents().filter(e => e.project === p.slug);
+      document.getElementById("log-body").innerHTML =
+        `<div class="d"># recent events for ${p.name}</div>` +
+        evs.map(e => `<div><span class="d">${e.at.padEnd(7)}</span> <span class="c">#${e.itemId}</span> <span class="y">${e.by}</span> ${e.text}</div>`).join("");
+    }
+    document.getElementById("mode-flag").textContent = bugsOnly ? "MODE: BUGS ONLY" : "MODE: ALL";
+  }
+
+  window.pickProj = (i) => { projIdx = i; selectedItemId = null; render(); };
+  window.pickItem = (id) => { selectedItemId = id; render(); };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "j") { projIdx = (projIdx + 1) % projects.length; selectedItemId = null; render(); }
+    if (e.key === "k") { projIdx = (projIdx - 1 + projects.length) % projects.length; selectedItemId = null; render(); }
+    if (e.key === "b") { bugsOnly = !bugsOnly; render(); }
+  });
+  render();
+</script>
+</body>
+</html>

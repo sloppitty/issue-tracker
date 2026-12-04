@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>08 Interactive Dependency & Feature Graph — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #0b1017;
+    --panel: #121a25;
+    --line: #233044;
+    --text: #e2e8f0;
+    --muted: #8494ab;
+    --goal: #a78bfa;
+    --feat: #38bdf8;
+    --task: #94a3b8;
+    --bug: #f87171;
+    --done: #34d399;
+    --wip: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    background-image: radial-gradient(rgba(148,163,184,0.14) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    min-height: 100vh;
+    padding: 18px 22px 90px;
+  }
+  .top {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    margin-bottom: 16px;
+  }
+  .top h1 { font-size: 19px; font-weight: 700; }
+  .proj-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .p-pill {
+    background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    padding: 7px 12px; border-radius: 99px; cursor: pointer; font-size: 12.5px;
+  }
+  .p-pill.active { border-color: var(--feat); background: rgba(56,189,248,0.15); color: #fff; font-weight: 600; }
+
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-bottom: 14px; flex-wrap: wrap; }
+  .leg-i { display: flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; border-radius: 50%; }
+
+  .stage-wrap {
+    position: relative;
+    background: rgba(11,16,23,0.7);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 26px;
+    min-height: 520px;
+    overflow-x: auto;
+  }
+  .graph-cols {
+    display: grid;
+    grid-template-columns: 240px 280px 280px 260px;
+    gap: 54px;
+    position: relative;
+    z-index: 2;
+    min-width: 1120px;
+  }
+  .col-head {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted);
+    margin-bottom: 14px; font-weight: 700;
+  }
+  .col-stack { display: flex; flex-direction: column; gap: 14px; }
+  .node {
+    background: var(--panel);
+    border: 1.5px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 13px;
+    cursor: pointer;
+    transition: opacity 0.15s, border-color 0.15s, transform 0.15s;
+  }
+  .node:hover { transform: translateY(-1px); border-color: #64748b; }
+  .node.t-goal { border-color: rgba(167,139,250,0.6); }
+  .node.t-feature { border-color: rgba(56,189,248,0.55); }
+  .node.t-bug { border-color: rgba(248,113,113,0.75); background: rgba(127,29,29,0.22); }
+  .node.dim { opacity: 0.22; }
+  .node.hl { box-shadow: 0 0 0 2px #fff, 0 0 22px rgba(56,189,248,0.35); }
+  .n-top { display: flex; justify-content: space-between; font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .n-title { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .st-pill { font-size: 10px; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; font-weight: 700; }
+  .st-done { background: rgba(52,211,153,0.2); color: var(--done); }
+  .st-wip { background: rgba(251,191,36,0.2); color: var(--wip); }
+  .st-blocked { background: rgba(248,113,113,0.3); color: #fecaca; }
+  .st-todo, .st-idea { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+
+  svg#edges {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .inspector {
+    margin-top: 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 20px;
+    display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+  }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Feature &amp; Bug Relationship Map</h1>
+      <div style="font-size:12.5px; color:var(--muted);">Click any node to isolate its goal, child features/tasks, and blocking bugs.</div>
+    </div>
+    <div class="proj-pills" id="proj-pills"></div>
+  </div>
+
+  <div class="legend">
+    <span class="leg-i"><span class="sw" style="background:var(--goal)"></span>Goal (Roadmap)</span>
+    <span class="leg-i"><span class="sw" style="background:var(--feat)"></span>Feature</span>
+    <span class="leg-i"><span class="sw" style="background:var(--task)"></span>Task</span>
+    <span class="leg-i"><span class="sw" style="background:var(--bug)"></span>Bug (dashed red = blocks)</span>
+  </div>
+
+  <div class="stage-wrap" id="stage">
+    <svg id="edges"></svg>
+    <div class="graph-cols" id="graph-cols"></div>
+  </div>
+
+  <div class="inspector" id="inspector"></div>
+
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let activeSlug = projects[0].slug;
+  let focusedId = null;
+
+  function relatedSet(id, pItems) {
+    if (!id) return null;
+    const set = new Set([id]);
+    const walkUp = (x) => {
+      const it = H.byId(x);
+      if (it && it.parentId) { set.add(it.parentId); walkUp(it.parentId); }
+    };
+    const walkDown = (x) => {
+      for (const it of pItems) {
+        if (it.parentId === x) { set.add(it.id); walkDown(it.id); }
+      }
+    };
+    walkUp(id);
+    walkDown(id);
+    for (const it of pItems) {
+      if ((it.links || []).some(l => l.to === id)) set.add(it.id);
+      if (it.id === id) (it.links || []).forEach(l => set.add(l.to));
+    }
+    return set;
+  }
+
+  function render() {
+    document.getElementById("proj-pills").innerHTML = projects.map(p =>
+      `<button class="p-pill ${p.slug === activeSlug ? "active" : ""}" onclick="pickProj('${p.slug}')">${p.name} (${p.version})</button>`
+    ).join("");
+
+    const p = projects.find(x => x.slug === activeSlug);
+    const pItems = H.byProject(activeSlug);
+    const rel = relatedSet(focusedId, pItems);
+
+    const col0 = pItems.filter(i => i.type === "goal");
+    const col1 = pItems.filter(i => i.type === "feature");
+    const col2 = pItems.filter(i => i.type === "task");
+    const col3 = pItems.filter(i => i.type === "bug");
+
+    const renderCol = (title, list) => `
+      <div>
+        <div class="col-head">${title} (${list.length})</div>
+        <div class="col-stack">
+          ${list.length ? list.map(i => {
+            const dim = rel && !rel.has(i.id) ? "dim" : "";
+            const hl = focusedId === i.id ? "hl" : "";
+            return `
+              <div class="node t-${i.type} ${dim} ${hl}" id="node-${i.id}" onclick="focusNode(${i.id})">
+                <div class="n-top">
+                  <span>#${i.id} ${i.type}</span>
+                  <span class="st-pill st-${i.status}">${i.status}</span>
+                </div>
+                <div class="n-title">${i.title}</div>
+              </div>
+            `;
+          }).join("") : `<div style="font-size:12px; color:var(--muted);">None</div>`}
+        </div>
+      </div>
+    `;
+
+    document.getElementById("graph-cols").innerHTML =
+      renderCol("1. Goals", col0) +
+      renderCol("2. Features", col1) +
+      renderCol("3. Tasks", col2) +
+      renderCol("4. Linked Bugs", col3);
+
+    requestAnimationFrame(() => drawEdges(pItems, rel));
+
+    const cur = H.byId(focusedId);
+    document.getElementById("inspector").innerHTML = cur ? `
+      <div style="flex:1; min-width:260px;">
+        <div style="font-family:ui-monospace,monospace; font-size:12px; color:var(--feat);">#${cur.id} [${cur.type} / ${cur.status}]</div>
+        <div style="font-size:16px; font-weight:700; margin:4px 0;">${cur.title}</div>
+        <div style="font-size:13px; color:var(--muted);">${cur.body}</div>
+      </div>
+      <div style="font-size:12.5px; color:var(--muted); min-width:220px;">
+        <div><strong>Agent:</strong> ${cur.agent} (${cur.updatedAt})</div>
+        <div style="margin-top:6px;"><button class="p-pill" onclick="focusNode(null)">Reset Highlight</button></div>
+      </div>
+    ` : `
+      <div>
+        <div style="font-weight:700;">${p.name} ${p.version} &rarr; ${p.nextVersion}</div>
+        <div style="font-size:13px; color:var(--muted); margin-top:4px;">${p.summary}</div>
+      </div>
+      <div style="font-size:12px; color:var(--muted);">Click any node to trace its links</div>
+    `;
+  }
+
+  function drawEdges(pItems, rel) {
+    const svg = document.getElementById("edges");
+    const stage = document.getElementById("stage").getBoundingClientRect();
+    let paths = "";
+
+    const connect = (fromId, toId, kind) => {
+      const a = document.getElementById("node-" + fromId);
+      const b = document.getElementById("node-" + toId);
+      if (!a || !b) return;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const leftToRight = ra.left <= rb.left;
+      const x1 = (leftToRight ? ra.right : ra.left) - stage.left;
+      const y1 = ra.top + ra.height / 2 - stage.top;
+      const x2 = (leftToRight ? rb.left : rb.right) - stage.left;
+      const y2 = rb.top + rb.height / 2 - stage.top;
+      const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+      const c1x = leftToRight ? x1 + dx : x1 - dx;
+      const c2x = leftToRight ? x2 - dx : x2 + dx;
+      const active = !rel || (rel.has(fromId) && rel.has(toId));
+      const stroke = kind === "blocks" ? "#f87171" : "#475569";
+      const dash = kind === "blocks" ? 'stroke-dasharray="6 4"' : "";
+      const opacity = active ? (kind === "blocks" ? 0.95 : 0.65) : 0.1;
+      paths += `<path d="M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="${kind === "blocks" ? 2.2 : 1.5}" ${dash} opacity="${opacity}" />`;
+    };
+
+    for (const i of pItems) {
+      if (i.parentId) connect(i.parentId, i.id, "parent");
+      for (const l of (i.links || [])) connect(i.id, l.to, l.rel);
+    }
+    svg.innerHTML = paths;
+  }
+
+  window.pickProj = (s) => { activeSlug = s; focusedId = null; render(); };
+  window.focusNode = (id) => { focusedId = (focusedId === id ? null : id); render(); };
+  window.addEventListener("resize", render);
+  render();
+</script>
+</body>
+</html>

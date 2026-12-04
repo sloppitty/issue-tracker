@@ -1,0 +1,669 @@
+use crate::{ai, AppState};
+use axum::{
+    extract::{Path, Query, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use shared::*;
+use sqlx::{FromRow, PgPool};
+use std::{collections::HashMap, time::Duration};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/projects", get(list_projects).post(create_project))
+        .route("/projects/{slug}", get(get_project).patch(update_project).delete(delete_project))
+        .route("/projects/{slug}/brief", get(project_brief))
+        .route("/projects/{slug}/items", get(list_items).post(create_item))
+        .route("/projects/{slug}/summary/refresh", post(refresh_summary_handler))
+        .route("/projects/{slug}/draft", post(draft))
+        .route("/brief", get(brief_lookup))
+        .route("/items/{id}", get(get_item).patch(update_item).delete(delete_item))
+        .route("/items/{id}/events", post(create_event))
+        .route("/items/{id}/links", post(create_link))
+        .route("/items/{id}/links/{to_id}/{relation}", delete(delete_link))
+}
+
+// ---------- errors ----------
+
+pub struct ApiError(StatusCode, String);
+
+type ApiResult<T> = Result<T, ApiError>;
+
+fn bad_request(msg: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg.into())
+}
+
+fn not_found() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "not found".into())
+}
+
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        if let sqlx::Error::RowNotFound = e {
+            return not_found();
+        }
+        if let Some(db) = e.as_database_error() {
+            match db.code().as_deref() {
+                Some("23505") => return ApiError(StatusCode::CONFLICT, "already exists".into()),
+                Some("23503") => return bad_request("referenced record does not exist"),
+                Some("23514") => return bad_request(format!("invalid value: {}", db.message())),
+                _ => {}
+            }
+        }
+        eprintln!("db error: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+    }
+}
+
+// ---------- loading ----------
+
+#[derive(FromRow)]
+struct ProjectRow {
+    slug: String,
+    name: String,
+    repo: String,
+    host: String,
+    version: String,
+    next_version: String,
+    focus: String,
+    summary: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct ItemRow {
+    id: i64,
+    project_slug: String,
+    item_type: String,
+    status: String,
+    priority: String,
+    parent_id: Option<i64>,
+    title: String,
+    body: String,
+    agent: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct EventRow {
+    id: i64,
+    item_id: i64,
+    actor: String,
+    body: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<EventRow> for EventDto {
+    fn from(r: EventRow) -> Self {
+        EventDto { id: r.id, item_id: r.item_id, actor: r.actor, body: r.body, created_at: r.created_at }
+    }
+}
+
+impl From<ItemRow> for ItemDto {
+    fn from(r: ItemRow) -> Self {
+        ItemDto {
+            id: r.id,
+            project_slug: r.project_slug,
+            item_type: r.item_type,
+            status: r.status,
+            priority: r.priority,
+            parent_id: r.parent_id,
+            title: r.title,
+            body: r.body,
+            agent: r.agent,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            links: vec![],
+            events: vec![],
+        }
+    }
+}
+
+/// Builds a project DTO with stats computed from its items.
+fn project_dto(r: ProjectRow, items: &[ItemDto]) -> ProjectDto {
+    let mut p = ProjectDto {
+        slug: r.slug,
+        name: r.name,
+        repo: r.repo,
+        host: r.host,
+        version: r.version,
+        next_version: r.next_version,
+        focus: r.focus,
+        summary: r.summary,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        stats: project_stats(items),
+    };
+    p.stats.approx_brief_tokens = estimate_tokens(&format_brief(&p, items));
+    p
+}
+
+const PROJECT_COLS: &str =
+    "slug, name, repo, host, version, next_version, focus, summary, created_at, updated_at";
+const ITEM_COLS: &str = "id, project_slug, item_type, status, priority, parent_id, title, body, agent, created_at, updated_at";
+
+#[derive(Deserialize, Default)]
+struct ItemFilter {
+    status: Option<String>,
+    item_type: Option<String>,
+    q: Option<String>,
+}
+
+async fn fetch_items(db: &PgPool, slug: Option<&str>, f: &ItemFilter) -> sqlx::Result<Vec<ItemDto>> {
+    let sql = format!(
+        "SELECT {ITEM_COLS} FROM items
+         WHERE ($1::text IS NULL OR project_slug = $1)
+           AND ($2::text IS NULL OR status = $2)
+           AND ($3::text IS NULL OR item_type = $3)
+           AND ($4::text IS NULL OR title ILIKE '%' || $4 || '%' OR body ILIKE '%' || $4 || '%')
+         ORDER BY id"
+    );
+    let rows: Vec<ItemRow> = sqlx::query_as(&sql)
+        .bind(slug)
+        .bind(&f.status)
+        .bind(&f.item_type)
+        .bind(f.q.as_deref().filter(|q| !q.is_empty()))
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// Fills `links` and `events` for the given items in two queries.
+async fn attach_details(db: &PgPool, items: &mut [ItemDto]) -> sqlx::Result<()> {
+    let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let links: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT from_id, to_id, relation FROM item_links WHERE from_id = ANY($1) ORDER BY to_id, relation",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    let events: Vec<EventRow> = sqlx::query_as(
+        "SELECT id, item_id, actor, body, created_at FROM events WHERE item_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+
+    let index: HashMap<i64, usize> = items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
+    for (from, to_id, relation) in links {
+        items[index[&from]].links.push(ItemLinkDto { to_id, relation });
+    }
+    for e in events {
+        items[index[&e.item_id]].events.push(e.into());
+    }
+    Ok(())
+}
+
+async fn load_project(db: &PgPool, slug: &str) -> ApiResult<(ProjectDto, Vec<ItemDto>)> {
+    let row: ProjectRow = sqlx::query_as(&format!("SELECT {PROJECT_COLS} FROM projects WHERE slug = $1"))
+        .bind(slug)
+        .fetch_one(db)
+        .await?;
+    let items = fetch_items(db, Some(slug), &ItemFilter::default()).await?;
+    Ok((project_dto(row, &items), items))
+}
+
+async fn load_item(db: &PgPool, id: i64) -> ApiResult<ItemDto> {
+    let row: ItemRow = sqlx::query_as(&format!("SELECT {ITEM_COLS} FROM items WHERE id = $1"))
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    let mut items = [row.into()];
+    attach_details(db, &mut items).await?;
+    let [item] = items;
+    Ok(item)
+}
+
+async fn item_project(db: &PgPool, id: i64) -> ApiResult<String> {
+    Ok(sqlx::query_scalar("SELECT project_slug FROM items WHERE id = $1")
+        .bind(id)
+        .fetch_one(db)
+        .await?)
+}
+
+// ---------- projects ----------
+
+async fn list_projects(State(st): State<AppState>) -> ApiResult<Json<Vec<ProjectDto>>> {
+    let rows: Vec<ProjectRow> = sqlx::query_as(&format!("SELECT {PROJECT_COLS} FROM projects ORDER BY slug"))
+        .fetch_all(&st.db)
+        .await?;
+    let mut by_project: HashMap<String, Vec<ItemDto>> = HashMap::new();
+    for it in fetch_items(&st.db, None, &ItemFilter::default()).await? {
+        by_project.entry(it.project_slug.clone()).or_default().push(it);
+    }
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| {
+                let items = by_project.remove(&r.slug).unwrap_or_default();
+                project_dto(r, &items)
+            })
+            .collect(),
+    ))
+}
+
+fn valid_slug(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+}
+
+async fn create_project(
+    State(st): State<AppState>,
+    Json(req): Json<CreateProject>,
+) -> ApiResult<(StatusCode, Json<ProjectDto>)> {
+    if !valid_slug(&req.slug) {
+        return Err(bad_request("slug must match [a-z0-9-_]+"));
+    }
+    sqlx::query(
+        "INSERT INTO projects (slug, name, repo, host, version, next_version, focus, summary)
+         VALUES ($1, $2, $3, $4, COALESCE($5, 'v0.1.0'), COALESCE($6, 'v0.2.0'), $7, $8)",
+    )
+    .bind(&req.slug)
+    .bind(req.name.unwrap_or_else(|| req.slug.clone()))
+    .bind(req.repo.as_deref().map(normalize_repo_url).unwrap_or_default())
+    .bind(req.host.unwrap_or_default())
+    .bind(req.version)
+    .bind(req.next_version)
+    .bind(req.focus.unwrap_or_default())
+    .bind(req.summary.unwrap_or_default())
+    .execute(&st.db)
+    .await?;
+    let (p, _) = load_project(&st.db, &req.slug).await?;
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+async fn get_project(State(st): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<ProjectDto>> {
+    Ok(Json(load_project(&st.db, &slug).await?.0))
+}
+
+async fn update_project(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<UpdateProject>,
+) -> ApiResult<Json<ProjectDto>> {
+    let old_version: String = sqlx::query_scalar("SELECT version FROM projects WHERE slug = $1")
+        .bind(&slug)
+        .fetch_one(&st.db)
+        .await?;
+    sqlx::query(
+        "UPDATE projects SET name = COALESCE($2, name), repo = COALESCE($3, repo), host = COALESCE($4, host),
+           version = COALESCE($5, version), next_version = COALESCE($6, next_version),
+           focus = COALESCE($7, focus), summary = COALESCE($8, summary), updated_at = now()
+         WHERE slug = $1",
+    )
+    .bind(&slug)
+    .bind(req.name)
+    .bind(req.repo.as_deref().map(normalize_repo_url))
+    .bind(req.host)
+    .bind(&req.version)
+    .bind(req.next_version)
+    .bind(req.focus)
+    .bind(req.summary)
+    .execute(&st.db)
+    .await?;
+    if req.version.is_some_and(|v| v != old_version) {
+        schedule_refresh(&st, &slug).await;
+    }
+    Ok(Json(load_project(&st.db, &slug).await?.0))
+}
+
+async fn delete_project(State(st): State<AppState>, Path(slug): Path<String>) -> ApiResult<StatusCode> {
+    let res = sqlx::query("DELETE FROM projects WHERE slug = $1").bind(&slug).execute(&st.db).await?;
+    if res.rows_affected() == 0 {
+        return Err(not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- briefs ----------
+
+#[derive(Deserialize)]
+struct BriefQuery {
+    format: Option<String>,
+    project: Option<String>,
+    repo: Option<String>,
+}
+
+async fn build_brief(db: &PgPool, slug: &str, json: bool) -> ApiResult<Response> {
+    let (project, mut items) = load_project(db, slug).await?;
+    let text = format_brief(&project, &items);
+    if !json {
+        return Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response());
+    }
+    attach_details(db, &mut items).await?;
+    let typical = serde_json::to_string(&serde_json::json!({ "project": &project, "items": &items }))
+        .unwrap_or_default();
+    Ok(Json(BriefResponse {
+        project_slug: project.slug,
+        approx_tokens: estimate_tokens(&text),
+        typical_json_tokens: estimate_tokens(&typical),
+        text,
+    })
+    .into_response())
+}
+
+async fn project_brief(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<BriefQuery>,
+) -> ApiResult<Response> {
+    build_brief(&st.db, &slug, q.format.as_deref() == Some("json")).await
+}
+
+async fn brief_lookup(State(st): State<AppState>, Query(q): Query<BriefQuery>) -> ApiResult<Response> {
+    let slug = match (q.project.as_deref(), q.repo.as_deref()) {
+        (Some(p), _) if !p.is_empty() => p.to_string(),
+        (_, Some(r)) if !r.trim().is_empty() => {
+            let repo = normalize_repo_url(r);
+            sqlx::query_scalar(
+                "SELECT slug FROM projects WHERE repo = $1 OR slug = $2
+                 ORDER BY (repo = $1) DESC LIMIT 1",
+            )
+            .bind(&repo)
+            .bind(r.trim())
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(not_found)?
+        }
+        _ => return Err(bad_request("pass ?project=<slug> or ?repo=<url>")),
+    };
+    build_brief(&st.db, &slug, q.format.as_deref() == Some("json")).await
+}
+
+// ---------- items ----------
+
+async fn list_items(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Query(f): Query<ItemFilter>,
+) -> ApiResult<Json<Vec<ItemDto>>> {
+    let mut items = fetch_items(&st.db, Some(&slug), &f).await?;
+    attach_details(&st.db, &mut items).await?;
+    Ok(Json(items))
+}
+
+async fn create_item(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<CreateItem>,
+) -> ApiResult<(StatusCode, Json<ItemDto>)> {
+    if req.title.trim().is_empty() {
+        return Err(bad_request("title is required"));
+    }
+    let agent = req.agent.unwrap_or_else(|| "human".into());
+    let mut tx = st.db.begin().await?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO items (project_slug, item_type, status, priority, parent_id, title, body, agent)
+         VALUES ($1, $2, COALESCE($3, 'todo'), COALESCE($4, 'p2'), $5, $6, $7, $8) RETURNING id",
+    )
+    .bind(&slug)
+    .bind(&req.item_type)
+    .bind(req.status)
+    .bind(req.priority)
+    .bind(req.parent_id)
+    .bind(req.title.trim())
+    .bind(req.body.unwrap_or_default())
+    .bind(&agent)
+    .fetch_one(&mut *tx)
+    .await?;
+    for l in &req.links {
+        sqlx::query("INSERT INTO item_links (from_id, to_id, relation) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+            .bind(id)
+            .bind(l.to_id)
+            .bind(&l.relation)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(&agent)
+        .bind(format!("created {}", req.item_type))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(load_item(&st.db, id).await?)))
+}
+
+async fn get_item(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<ItemDto>> {
+    Ok(Json(load_item(&st.db, id).await?))
+}
+
+async fn update_item(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateItem>,
+) -> ApiResult<Json<ItemDto>> {
+    if req.parent_id == Some(id) {
+        return Err(bad_request("item cannot be its own parent"));
+    }
+    if req.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return Err(bad_request("title cannot be empty"));
+    }
+    let mut tx = st.db.begin().await?;
+    let (old_status, slug): (String, String) =
+        sqlx::query_as("SELECT status, project_slug FROM items WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query(
+        "UPDATE items SET item_type = COALESCE($2, item_type), status = COALESCE($3, status),
+           priority = COALESCE($4, priority),
+           parent_id = CASE WHEN $5 THEN NULL ELSE COALESCE($6, parent_id) END,
+           title = COALESCE($7, title), body = COALESCE($8, body), agent = COALESCE($9, agent),
+           updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(req.item_type)
+    .bind(&req.status)
+    .bind(req.priority)
+    .bind(req.clear_parent)
+    .bind(req.parent_id)
+    .bind(req.title.as_deref().map(str::trim))
+    .bind(req.body)
+    .bind(&req.agent)
+    .execute(&mut *tx)
+    .await?;
+
+    let actor = req.agent.as_deref().unwrap_or("human");
+    let new_status = req.status.filter(|s| *s != old_status);
+    let mut events = Vec::new();
+    if let Some(s) = &new_status {
+        events.push(format!("status {old_status} -> {s}"));
+    }
+    if let Some(n) = req.note.filter(|n| !n.trim().is_empty()) {
+        events.push(n);
+    }
+    for body in events {
+        sqlx::query("INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(actor)
+            .bind(body)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    if new_status.as_deref() == Some("done") {
+        schedule_refresh(&st, &slug).await;
+    }
+    Ok(Json(load_item(&st.db, id).await?))
+}
+
+async fn delete_item(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    let res = sqlx::query("DELETE FROM items WHERE id = $1").bind(id).execute(&st.db).await?;
+    if res.rows_affected() == 0 {
+        return Err(not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_event(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<CreateEvent>,
+) -> ApiResult<(StatusCode, Json<EventDto>)> {
+    if req.body.trim().is_empty() {
+        return Err(bad_request("body is required"));
+    }
+    let row: EventRow = sqlx::query_as(
+        "INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)
+         RETURNING id, item_id, actor, body, created_at",
+    )
+    .bind(id)
+    .bind(req.actor.as_deref().unwrap_or("human"))
+    .bind(req.body.trim())
+    .fetch_one(&st.db)
+    .await
+    .map_err(|e| match ApiError::from(e) {
+        ApiError(StatusCode::BAD_REQUEST, _) => not_found(),
+        other => other,
+    })?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+async fn create_link(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<ItemLinkDto>,
+) -> ApiResult<(StatusCode, Json<ItemLinkDto>)> {
+    if req.to_id == id {
+        return Err(bad_request("item cannot link to itself"));
+    }
+    item_project(&st.db, id).await?;
+    sqlx::query("INSERT INTO item_links (from_id, to_id, relation) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(req.to_id)
+        .bind(&req.relation)
+        .execute(&st.db)
+        .await?;
+    Ok((StatusCode::CREATED, Json(req)))
+}
+
+async fn delete_link(
+    State(st): State<AppState>,
+    Path((id, to_id, relation)): Path<(i64, i64, String)>,
+) -> ApiResult<StatusCode> {
+    let res = sqlx::query("DELETE FROM item_links WHERE from_id = $1 AND to_id = $2 AND relation = $3")
+        .bind(id)
+        .bind(to_id)
+        .bind(relation)
+        .execute(&st.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- AI ----------
+
+/// Regenerates `projects.summary`. Without AI (or on failure) it saves a deterministic
+/// summary when `allow_fallback`, otherwise leaves the summary untouched.
+async fn refresh_summary(
+    st: &AppState,
+    slug: &str,
+    allow_fallback: bool,
+) -> ApiResult<SummaryRefreshResponse> {
+    let (mut project, items) = load_project(&st.db, slug).await?;
+    project.summary.clear(); // don't feed the stale summary back to the model
+    let brief = format_brief(&project, &items);
+    let (summary, ai_used, warning) = match st.ai.chat(ai::SUMMARY_PROMPT, &brief).await {
+        Ok(text) => (text, true, None),
+        Err(e) if allow_fallback => (ai::fallback_summary(&project), false, Some(e)),
+        Err(e) => return Err(ApiError(StatusCode::BAD_GATEWAY, e)),
+    };
+    sqlx::query("UPDATE projects SET summary = $2, updated_at = now() WHERE slug = $1")
+        .bind(slug)
+        .bind(&summary)
+        .execute(&st.db)
+        .await?;
+    let (project, _) = load_project(&st.db, slug).await?;
+    Ok(SummaryRefreshResponse { project, ai_used, warning })
+}
+
+async fn refresh_summary_handler(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<SummaryRefreshResponse>> {
+    Ok(Json(refresh_summary(&st, &slug, true).await?))
+}
+
+/// Debounced background refresh: each call restarts a 15s timer for the project.
+async fn schedule_refresh(st: &AppState, slug: &str) {
+    if !st.ai.enabled() {
+        return;
+    }
+    let (task_st, task_slug) = (st.clone(), slug.to_string());
+    let handle = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        if let Err(ApiError(code, msg)) = refresh_summary(&task_st, &task_slug, false).await {
+            eprintln!("background summary refresh for {task_slug} failed: {code} {msg}");
+        }
+    });
+    if let Some(prev) = st.refreshes.lock().await.insert(slug.to_string(), handle) {
+        prev.abort();
+    }
+}
+
+async fn draft(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<DraftRequest>,
+) -> ApiResult<Json<DraftResponse>> {
+    if req.raw_text.trim().is_empty() {
+        return Err(bad_request("raw_text is required"));
+    }
+    let (project, items) = load_project(&st.db, &slug).await?;
+    let parents: Vec<&ItemDto> = items
+        .iter()
+        .filter(|i| matches!(i.item_type.as_str(), "goal" | "feature") && i.status != "done")
+        .collect();
+    let parent_ids: Vec<i64> = parents.iter().map(|i| i.id).collect();
+
+    let mut prompt = format!("Project: {} ({})\nExisting goals/features:\n", project.name, project.slug);
+    for p in &parents {
+        prompt.push_str(&format!("#{} [{}] {}\n", p.id, p.item_type, p.title));
+    }
+    if parents.is_empty() {
+        prompt.push_str("(none)\n");
+    }
+    prompt.push_str("\nNotes:\n");
+    prompt.push_str(&req.raw_text);
+
+    let warning = match st.ai.chat(ai::DRAFT_PROMPT, &prompt).await {
+        Ok(reply) => match ai::parse_draft_json(&reply, &parent_ids) {
+            Some(proposals) => return Ok(Json(DraftResponse { proposals, ai_used: true, warning: None })),
+            None => "AI reply was not a valid JSON proposal array".to_string(),
+        },
+        Err(e) => e,
+    };
+    Ok(Json(DraftResponse {
+        proposals: ai::heuristic_draft(&req.raw_text),
+        ai_used: false,
+        warning: Some(warning),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_slug;
+
+    #[test]
+    fn validates_slugs() {
+        assert!(valid_slug("my-proj_2"));
+        assert!(!valid_slug(""));
+        assert!(!valid_slug("My-Proj"));
+        assert!(!valid_slug("a/b"));
+    }
+}

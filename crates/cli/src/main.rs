@@ -1,0 +1,481 @@
+//! `trk`: token-lean CLI for the issue tracker, aimed at LLM agents.
+
+mod client;
+mod format;
+mod project;
+
+use clap::{Args, Parser, Subcommand};
+use client::{Client, Error, Result};
+use format::{item_line, item_detail, project_line, proposal_line};
+use project::GitInfo;
+use reqwest::Method;
+use serde::Serialize;
+use shared::*;
+use std::io::Read;
+
+#[derive(Parser, Debug)]
+#[command(name = "trk", about = "Compact issue-tracker CLI for LLM agents")]
+struct Cli {
+    #[command(flatten)]
+    g: Global,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Debug)]
+struct Global {
+    /// Tracker base URL
+    #[arg(long, env = "TRACKER_URL", global = true)]
+    url: Option<String>,
+    /// Bearer token
+    #[arg(long, env = "TRACKER_TOKEN", global = true, hide_env_values = true)]
+    token: Option<String>,
+    /// Project slug (default: auto-detect from git origin)
+    #[arg(short = 'p', long, env = "TRACKER_PROJECT", global = true)]
+    project: Option<String>,
+    /// Actor name recorded on changes
+    #[arg(long, env = "TRACKER_AGENT", default_value = "agent", global = true)]
+    agent: String,
+    /// Print raw JSON instead of compact text
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand, Debug, PartialEq)]
+enum Cmd {
+    /// Print the compact project brief
+    Brief,
+    /// List items (done hidden unless --all or --status done)
+    Ls {
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long = "type")]
+        item_type: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(short = 'q', long = "query")]
+        query: Option<String>,
+    },
+    /// Show item details
+    Show { id: i64 },
+    /// Create an item
+    Add {
+        item_type: String,
+        title: String,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        pri: Option<String>,
+        #[arg(long)]
+        parent: Option<i64>,
+        #[arg(long)]
+        blocks: Option<i64>,
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Update an item's status (and optionally other fields)
+    Set {
+        id: i64,
+        status: String,
+        note: Option<String>,
+        #[arg(long)]
+        pri: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, conflicts_with = "clear_parent")]
+        parent: Option<i64>,
+        #[arg(long)]
+        clear_parent: bool,
+    },
+    /// Mark an item done
+    Done { id: i64, note: Option<String> },
+    /// Add a note event to an item
+    Note { id: i64, text: String },
+    /// Link two items (default relation: blocks)
+    Link { from: i64, to: i64, #[arg(default_value = "blocks")] relation: String },
+    /// Remove a link (default relation: blocks)
+    Unlink { from: i64, to: i64, #[arg(default_value = "blocks")] relation: String },
+    /// Delete an item
+    Rm { id: i64 },
+    /// Set project version
+    Version {
+        ver: String,
+        #[arg(long)]
+        next: Option<String>,
+    },
+    /// Set (or clear) the project focus; prints it when no text given
+    Focus {
+        #[arg(conflicts_with = "clear")]
+        text: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Turn raw notes (arg or stdin) into item proposals
+    Draft {
+        text: Option<String>,
+        #[arg(long)]
+        save: bool,
+    },
+    /// List projects
+    Projects,
+    /// Create a project
+    Init {
+        slug: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        version: Option<String>,
+    },
+}
+
+const NO_BODY: Option<&()> = None;
+
+struct Ctx {
+    g: Global,
+    client: Client,
+}
+
+impl Ctx {
+    fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl Serialize>,
+        query: &[(&str, &str)],
+    ) -> Result<T> {
+        let (raw, v) = self.client.call(method, path, body, query)?;
+        if self.g.json {
+            println!("{raw}");
+        }
+        Ok(v)
+    }
+
+    /// Prints `line` unless `--json` already printed the response.
+    fn ok(&self, line: impl AsRef<str>) {
+        if !self.g.json {
+            println!("{}", line.as_ref());
+        }
+    }
+
+    fn slug(&self) -> Result<String> {
+        if let Some(p) = self.g.project.as_deref().filter(|p| !p.is_empty()) {
+            return Ok(p.to_string());
+        }
+        let git = GitInfo::detect();
+        let (_, projects): (_, Vec<ProjectDto>) = self.client.call(Method::GET, "/projects", NO_BODY, &[])?;
+        project::match_project(&projects, &git)
+            .map(|p| p.slug.clone())
+            .ok_or_else(|| project::unmatched_error(&git).into())
+    }
+
+    fn patch_item(&self, id: i64, mut req: UpdateItem) -> Result<ItemDto> {
+        req.agent = Some(self.g.agent.clone());
+        self.call(Method::PATCH, &format!("/items/{id}"), Some(&req), &[])
+    }
+
+    fn patch_project(&self, slug: &str, req: &UpdateProject) -> Result<ProjectDto> {
+        self.call(Method::PATCH, &format!("/projects/{slug}"), Some(req), &[])
+    }
+}
+
+fn brief(ctx: &Ctx) -> Result<()> {
+    let fmt: &[(&str, &str)] = if ctx.g.json { &[("format", "json")] } else { &[] };
+    let text = match ctx.g.project.as_deref().filter(|p| !p.is_empty()) {
+        Some(slug) => ctx.client.get_text(&format!("/projects/{slug}/brief"), fmt)?,
+        None => {
+            let git = GitInfo::detect();
+            let key = git.origin.clone().or_else(|| git.folder.clone());
+            let Some(key) = key else { return Err(project::unmatched_error(&git).into()) };
+            let mut q = vec![("repo", key.as_str())];
+            q.extend_from_slice(fmt);
+            match ctx.client.get_text("/brief", &q) {
+                // Server matches repo or slug==repo; retry with the folder-name fallback.
+                Err(Error { status: Some(404), .. }) => {
+                    let slug = ctx.slug()?;
+                    ctx.client.get_text(&format!("/projects/{slug}/brief"), fmt)?
+                }
+                r => r?,
+            }
+        }
+    };
+    print!("{text}");
+    if !text.ends_with('\n') {
+        println!();
+    }
+    Ok(())
+}
+
+fn read_stdin() -> Result<String> {
+    let mut s = String::new();
+    std::io::stdin().read_to_string(&mut s).map_err(|e| format!("reading stdin: {e}"))?;
+    Ok(s)
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let url = cli
+        .g
+        .url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .ok_or("TRACKER_URL not set; pass --url or export TRACKER_URL")?;
+    let ctx = Ctx { client: Client::new(&url, cli.g.token.clone()), g: cli.g };
+
+    match cli.cmd {
+        Cmd::Brief => brief(&ctx)?,
+        Cmd::Ls { status, item_type, all, query } => {
+            let slug = ctx.slug()?;
+            let mut q = Vec::new();
+            if let Some(s) = &status {
+                q.push(("status", s.as_str()));
+            }
+            if let Some(t) = &item_type {
+                q.push(("item_type", t.as_str()));
+            }
+            if let Some(s) = &query {
+                q.push(("q", s.as_str()));
+            }
+            let items: Vec<ItemDto> = ctx.call(Method::GET, &format!("/projects/{slug}/items"), NO_BODY, &q)?;
+            if !ctx.g.json {
+                let show_done = all || status.is_some();
+                for i in items.iter().filter(|i| show_done || i.status != "done") {
+                    println!("{}", item_line(i));
+                }
+            }
+        }
+        Cmd::Show { id } => {
+            let item: ItemDto = ctx.call(Method::GET, &format!("/items/{id}"), NO_BODY, &[])?;
+            if !ctx.g.json {
+                print!("{}", item_detail(&item));
+            }
+        }
+        Cmd::Add { item_type, title, status, pri, parent, blocks, body } => {
+            let slug = ctx.slug()?;
+            let req = CreateItem {
+                item_type,
+                status,
+                priority: pri,
+                parent_id: parent,
+                title,
+                body,
+                agent: Some(ctx.g.agent.clone()),
+                links: blocks.map(|to_id| ItemLinkDto { to_id, relation: "blocks".into() }).into_iter().collect(),
+            };
+            let item: ItemDto = ctx.call(Method::POST, &format!("/projects/{slug}/items"), Some(&req), &[])?;
+            ctx.ok(format!("ok #{}", item.id));
+        }
+        Cmd::Set { id, status, note, pri, title, parent, clear_parent } => {
+            let req = UpdateItem {
+                status: Some(status),
+                note,
+                priority: pri,
+                title,
+                parent_id: parent,
+                clear_parent,
+                ..Default::default()
+            };
+            let item = ctx.patch_item(id, req)?;
+            ctx.ok(format!("ok #{} {}", item.id, item.status));
+        }
+        Cmd::Done { id, note } => {
+            let item = ctx.patch_item(id, UpdateItem { status: Some("done".into()), note, ..Default::default() })?;
+            ctx.ok(format!("ok #{} {}", item.id, item.status));
+        }
+        Cmd::Note { id, text } => {
+            let req = CreateEvent { body: text, actor: Some(ctx.g.agent.clone()) };
+            let _: EventDto = ctx.call(Method::POST, &format!("/items/{id}/events"), Some(&req), &[])?;
+            ctx.ok(format!("ok #{id} note"));
+        }
+        Cmd::Link { from, to, relation } => {
+            let req = ItemLinkDto { to_id: to, relation };
+            let l: ItemLinkDto = ctx.call(Method::POST, &format!("/items/{from}/links"), Some(&req), &[])?;
+            ctx.ok(format!("ok #{from} {} #{}", l.relation, l.to_id));
+        }
+        Cmd::Unlink { from, to, relation } => {
+            ctx.client.delete(&format!("/items/{from}/links/{to}/{relation}"))?;
+            println!("ok unlinked #{from} {relation} #{to}");
+        }
+        Cmd::Rm { id } => {
+            ctx.client.delete(&format!("/items/{id}"))?;
+            println!("ok deleted #{id}");
+        }
+        Cmd::Version { ver, next } => {
+            let slug = ctx.slug()?;
+            let p = ctx.patch_project(&slug, &UpdateProject { version: Some(ver), next_version: next, ..Default::default() })?;
+            ctx.ok(format!("ok {} {}", p.slug, p.version));
+        }
+        Cmd::Focus { text, clear } => {
+            let slug = ctx.slug()?;
+            let focus = if clear { Some(String::new()) } else { text };
+            match focus {
+                Some(f) => {
+                    let p = ctx.patch_project(&slug, &UpdateProject { focus: Some(f), ..Default::default() })?;
+                    ctx.ok(format!("ok {} focus", p.slug));
+                }
+                None => {
+                    let p: ProjectDto = ctx.call(Method::GET, &format!("/projects/{slug}"), NO_BODY, &[])?;
+                    ctx.ok(format!("focus: {}", p.focus));
+                }
+            }
+        }
+        Cmd::Draft { text, save } => {
+            let slug = ctx.slug()?;
+            let raw_text = match text {
+                Some(t) => t,
+                None => read_stdin()?,
+            };
+            let resp: DraftResponse =
+                ctx.call(Method::POST, &format!("/projects/{slug}/draft"), Some(&DraftRequest { raw_text }), &[])?;
+            if !ctx.g.json {
+                if let Some(w) = &resp.warning {
+                    eprintln!("warn: {}", w.lines().next().unwrap_or(""));
+                }
+                for (n, p) in resp.proposals.iter().enumerate() {
+                    println!("{}", proposal_line(n + 1, p));
+                }
+            }
+            if save {
+                for p in resp.proposals {
+                    let req = CreateItem {
+                        item_type: p.item_type,
+                        status: Some(p.status),
+                        priority: Some(p.priority),
+                        parent_id: p.parent_id,
+                        title: p.title,
+                        body: Some(p.body),
+                        agent: Some(ctx.g.agent.clone()),
+                        links: vec![],
+                    };
+                    let item: ItemDto = ctx.call(Method::POST, &format!("/projects/{slug}/items"), Some(&req), &[])?;
+                    ctx.ok(format!("ok #{}", item.id));
+                }
+            }
+        }
+        Cmd::Projects => {
+            let projects: Vec<ProjectDto> = ctx.call(Method::GET, "/projects", NO_BODY, &[])?;
+            if !ctx.g.json {
+                for p in &projects {
+                    println!("{}", project_line(p));
+                }
+            }
+        }
+        Cmd::Init { slug, name, repo, host, version } => {
+            let req = CreateProject {
+                slug,
+                name,
+                repo: repo.or_else(project::origin_url),
+                host: host.or_else(project::hostname),
+                version,
+                ..Default::default()
+            };
+            let p: ProjectDto = ctx.call(Method::POST, "/projects", Some(&req), &[])?;
+            ctx.ok(format!("ok project {}", p.slug));
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run(Cli::parse()) {
+        eprintln!("trk: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("trk").chain(args.iter().copied())).unwrap()
+    }
+
+    #[test]
+    fn parses_globals_anywhere() {
+        let c = parse(&["ls", "--url", "http://h/", "-p", "demo", "--json", "--all", "--agent", "claude"]);
+        assert_eq!(c.g.url.as_deref(), Some("http://h/"));
+        assert_eq!(c.g.project.as_deref(), Some("demo"));
+        assert_eq!(c.g.agent, "claude");
+        assert!(c.g.json);
+        assert_eq!(c.cmd, Cmd::Ls { status: None, item_type: None, all: true, query: None });
+    }
+
+    #[test]
+    fn parses_ls_filters() {
+        let c = parse(&["ls", "--status", "done", "--type", "bug", "-q", "login"]);
+        assert_eq!(
+            c.cmd,
+            Cmd::Ls { status: Some("done".into()), item_type: Some("bug".into()), all: false, query: Some("login".into()) }
+        );
+    }
+
+    #[test]
+    fn parses_add() {
+        let c = parse(&["add", "bug", "login broken", "--pri", "p1", "--parent", "3", "--blocks", "7", "--body", "b"]);
+        assert_eq!(
+            c.cmd,
+            Cmd::Add {
+                item_type: "bug".into(),
+                title: "login broken".into(),
+                status: None,
+                pri: Some("p1".into()),
+                parent: Some(3),
+                blocks: Some(7),
+                body: Some("b".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_set_and_done() {
+        let c = parse(&["set", "4", "wip", "starting", "--clear-parent"]);
+        assert_eq!(
+            c.cmd,
+            Cmd::Set {
+                id: 4,
+                status: "wip".into(),
+                note: Some("starting".into()),
+                pri: None,
+                title: None,
+                parent: None,
+                clear_parent: true,
+            }
+        );
+        assert!(Cli::try_parse_from(["trk", "set", "4", "wip", "--parent", "2", "--clear-parent"]).is_err());
+        assert_eq!(parse(&["done", "4"]).cmd, Cmd::Done { id: 4, note: None });
+    }
+
+    #[test]
+    fn link_defaults_to_blocks() {
+        assert_eq!(parse(&["link", "1", "2"]).cmd, Cmd::Link { from: 1, to: 2, relation: "blocks".into() });
+        assert_eq!(
+            parse(&["unlink", "1", "2", "relates"]).cmd,
+            Cmd::Unlink { from: 1, to: 2, relation: "relates".into() }
+        );
+    }
+
+    #[test]
+    fn parses_project_commands() {
+        assert_eq!(
+            parse(&["version", "v1.0.0", "--next", "v1.1.0"]).cmd,
+            Cmd::Version { ver: "v1.0.0".into(), next: Some("v1.1.0".into()) }
+        );
+        assert_eq!(parse(&["focus", "--clear"]).cmd, Cmd::Focus { text: None, clear: true });
+        assert!(Cli::try_parse_from(["trk", "focus", "x", "--clear"]).is_err());
+        assert_eq!(parse(&["draft", "--save"]).cmd, Cmd::Draft { text: None, save: true });
+        assert_eq!(
+            parse(&["init", "demo", "--version", "v0.3.0"]).cmd,
+            Cmd::Init { slug: "demo".into(), name: None, repo: None, host: None, version: Some("v0.3.0".into()) }
+        );
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(Cli::try_parse_from(["trk", "show", "abc"]).is_err());
+        assert!(Cli::try_parse_from(["trk", "nope"]).is_err());
+        assert!(Cli::try_parse_from(["trk"]).is_err());
+    }
+}

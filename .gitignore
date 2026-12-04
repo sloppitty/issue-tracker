@@ -1,0 +1,7 @@
+/target
+web/node_modules
+web/dist
+.env
+docker-compose.yml
+.DS_Store
+*.log

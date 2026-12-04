@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 Morning Briefing — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --paper: #f7f3eb;
+    --card: #fdfbf7;
+    --ink: #1c1917;
+    --muted: #6b635b;
+    --rule: #ddd5c7;
+    --accent: #b45309;
+    --bug: #b91c1c;
+    --done: #15803d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    line-height: 1.6;
+    padding: 40px 24px 90px;
+  }
+  .page { max-width: 820px; margin: 0 auto; }
+  header {
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+    padding: 18px 0 14px;
+    margin-bottom: 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  h1 { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
+  .dateline { font-family: system-ui, sans-serif; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+  .lead-box {
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--bug);
+    padding: 18px 22px;
+    margin-bottom: 36px;
+  }
+  .kicker {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--bug);
+    margin-bottom: 8px;
+  }
+  .bug-line {
+    padding: 8px 0;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    font-size: 15px;
+  }
+  .bug-line:first-of-type { border-top: none; padding-top: 0; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .project-chapter {
+    margin-bottom: 36px;
+    padding-bottom: 28px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .chap-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+  }
+  .chap-head h2 { font-size: 24px; font-weight: 700; }
+  .ver-pill {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    padding: 2px 8px;
+    border: 1px solid var(--ink);
+    background: var(--card);
+  }
+  .ai-note {
+    font-size: 16px;
+    color: #332e29;
+    margin-bottom: 16px;
+  }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .col-label {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 4px;
+    margin-bottom: 8px;
+  }
+  ul { list-style: none; }
+  li { padding: 5px 0; font-size: 14px; }
+  .st-done { color: var(--done); text-decoration: line-through; opacity: 0.78; }
+  .st-wip { color: var(--accent); font-weight: 600; }
+  .st-blocked, .st-bug { color: var(--bug); font-weight: 600; }
+  .tag {
+    font-family: system-ui, sans-serif;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 1px 5px;
+    border-radius: 2px;
+    margin-right: 6px;
+    background: #ece5d8;
+    color: var(--ink);
+  }
+  .tag.bug { background: #fee2e2; color: var(--bug); }
+  .tag.wip { background: #fef3c7; color: var(--accent); }
+  .tag.done { background: #dcfce7; color: var(--done); }
+  .scratch {
+    background: var(--card);
+    border: 1px solid var(--rule);
+    padding: 20px;
+    margin-top: 24px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 76px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 10px;
+    font-family: inherit;
+    font-size: 15px;
+    color: var(--ink);
+    margin: 10px 0;
+  }
+  button {
+    font-family: system-ui, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 8px 16px;
+    background: var(--ink);
+    color: var(--paper);
+    border: none;
+    cursor: pointer;
+  }
+  button:hover { opacity: 0.85; }
+  .draft-out { margin-top: 12px; font-family: ui-monospace, monospace; font-size: 12px; color: var(--done); }
+  @media (max-width: 680px) { .cols { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div>
+        <h1>Project Briefing</h1>
+        <div class="dateline">Generated from local SQLite + Qwen summaries &middot; 5 Active Repositories</div>
+      </div>
+      <div class="dateline">Fri, Dec 4 &middot; 17:45 UTC</div>
+    </header>
+
+    <section class="lead-box" id="attention"></section>
+    <main id="chapters"></main>
+
+    <section class="scratch">
+      <div class="kicker" style="color: var(--ink);">Quick Intake for Local AI</div>
+      <p style="font-size: 14px; color: var(--muted);">Jot down a messy note or bug report. The local OpenAI-compatible model turns it into structured items overnight or on submit.</p>
+      <textarea id="note-in" placeholder="Example: On media-sync, add a nightly checksum verify job and fix the bug where vertical iPhone videos rotate wrong..."></textarea>
+      <button onclick="simulateDraft()">Draft Structured Items (Demo)</button>
+      <div class="draft-out" id="draft-out"></div>
+    </section>
+  </div>
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+
+  const urgent = items.filter(i => (i.type === "bug" && i.status !== "done") || i.status === "blocked");
+  document.getElementById("attention").innerHTML = `
+    <div class="kicker">Needs Attention &mdash; ${urgent.length} Bugs &amp; Blockers Across Projects</div>
+    ${urgent.map(i => {
+      const parent = H.byId(i.parentId);
+      return `
+        <div class="bug-line">
+          <div>
+            <span class="tag bug">${i.type}</span>
+            <strong>${i.title}</strong>
+            ${parent ? `<span style="color:var(--muted); font-size:13px;"> (linked to #${parent.id} ${parent.title})</span>` : ""}
+          </div>
+          <span class="mono" style="white-space:nowrap; color:var(--muted);">${i.project} &middot; #${i.id}</span>
+        </div>
+      `;
+    }).join("")}
+  `;
+
+  document.getElementById("chapters").innerHTML = projects.map(p => {
+    const pItems = H.byProject(p.slug).filter(i => i.type !== "goal");
+    const goals = H.byProject(p.slug).filter(i => i.type === "goal");
+    const active = pItems.filter(i => i.status === "wip" || i.status === "blocked" || (i.type === "bug" && i.status !== "done"));
+    const roadmap = pItems.filter(i => i.status === "todo" || i.status === "idea");
+    const done = pItems.filter(i => i.status === "done");
+
+    return `
+      <article class="project-chapter">
+        <div class="chap-head">
+          <h2>${p.name}</h2>
+          <div>
+            <span class="mono" style="color:var(--muted); margin-right:10px;">${p.host} &middot; ${p.lastActivity}</span>
+            <span class="ver-pill">${p.version} &rarr; ${p.nextVersion}</span>
+          </div>
+        </div>
+        <p class="ai-note">${p.summary}</p>
+        <div style="font-size:13px; color:var(--muted); margin-bottom:14px;">
+          ${goals.map(g => {
+            const pr = H.goalProgress(g.id);
+            return `<span style="margin-right:16px;">Goal: <strong>${g.title}</strong> (${pr.done}/${pr.total} done)</span>`;
+          }).join("")}
+        </div>
+        <div class="cols">
+          <div>
+            <div class="col-label">In Progress &amp; Open Bugs</div>
+            <ul>
+              ${active.length ? active.map(i => `
+                <li>
+                  <span class="tag ${i.type === "bug" ? "bug" : "wip"}">${i.type === "bug" ? "bug" : i.status}</span>
+                  <span class="${i.type === "bug" ? "st-bug" : "st-wip"}">${i.title}</span>
+                  <span class="mono" style="color:var(--muted);"> #${i.id}</span>
+                </li>
+              `).join("") : `<li style="color:var(--done);">Nothing broken or actively spinning.</li>`}
+            </ul>
+            ${done.length ? `
+              <div class="col-label" style="margin-top:14px;">Recently Shipped</div>
+              <ul>
+                ${done.map(i => `<li><span class="tag done">done</span><span class="st-done">${i.title}</span></li>`).join("")}
+              </ul>
+            ` : ""}
+          </div>
+          <div>
+            <div class="col-label">Missing / Next on Roadmap</div>
+            <ul>
+              ${roadmap.length ? roadmap.map(i => `
+                <li>
+                  <span class="tag">${i.type}</span>
+                  <span>${i.title}</span>
+                  <span class="mono" style="color:var(--muted);"> (${i.status})</span>
+                </li>
+              `).join("") : `<li style="color:var(--muted);">Backlog is empty.</li>`}
+            </ul>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  window.simulateDraft = () => {
+    const val = document.getElementById("note-in").value.trim() || "Add nightly checksum verify on media-sync";
+    document.getElementById("draft-out").textContent =
+      `Local AI proposed (idea):\n+ [task] "${val.slice(0, 56)}" -> linked to media-sync / v1.5.0\nSaved as draft — 0 paid tokens used.`;
+  };
+</script>
+</body>
+</html>

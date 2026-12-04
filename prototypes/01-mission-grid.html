@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 Tactical Wallboard — Issue Tracker Prototype</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --panel: #0e1219;
+    --panel-2: #131924;
+    --line: #1f2937;
+    --line-bright: #334155;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --green: #10b981;
+    --cyan: #06b6d4;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+    padding-bottom: 64px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    background: #0a0d13;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); }
+  .kpi {
+    padding: 14px 20px;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .kpi:last-child { border-right: none; }
+  .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
+  .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .c-amber { color: var(--amber); }
+  .c-red { color: var(--red); }
+  .c-green { color: var(--green); }
+  .c-cyan { color: var(--cyan); }
+
+  .layout { display: grid; grid-template-columns: 1fr 340px; min-height: calc(100vh - 115px); }
+  .main { padding: 18px 20px; border-right: 1px solid var(--line); }
+  .sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+  .tile {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 14px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    position: relative;
+  }
+  .tile:hover { border-color: var(--line-bright); background: var(--panel-2); }
+  .tile.selected { border-color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan); }
+  .tile.blocked { border-top: 2px solid var(--red); }
+  .tile.warning { border-top: 2px solid var(--amber); }
+  .tile.active { border-top: 2px solid var(--cyan); }
+  .tile.healthy { border-top: 2px solid var(--green); }
+
+  .tile-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .proj-name { font-size: 15px; font-weight: 700; color: #fff; }
+  .ver-tag { font-size: 11px; color: var(--green); background: rgba(16,185,129,0.12); padding: 2px 6px; border: 1px solid rgba(16,185,129,0.3); }
+  .meta-row { display: flex; gap: 10px; font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+  .summary { font-size: 12px; color: #94a3b8; margin-bottom: 12px; min-height: 52px; }
+  .bar-track { height: 6px; background: #1e293b; display: flex; overflow: hidden; margin-bottom: 10px; }
+  .bar-done { background: var(--green); }
+  .bar-wip { background: var(--amber); }
+  .bar-blk { background: var(--red); }
+
+  .mini-list { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 5px; }
+  .mini-item { display: flex; align-items: center; gap: 6px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 10px; padding: 1px 4px; text-transform: uppercase; font-weight: 700; flex-shrink: 0; }
+  .b-bug { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+  .b-wip { background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+  .b-blk { background: rgba(239,68,68,0.35); color: #fff; }
+  .b-todo { background: rgba(100,116,139,0.2); color: #cbd5e1; }
+  .b-done { background: rgba(16,185,129,0.2); color: #6ee7b7; }
+  .b-idea { background: rgba(167,139,250,0.2); color: #ddd6fe; }
+
+  .detail-panel {
+    margin-top: 18px;
+    background: var(--panel);
+    border: 1px solid var(--line-bright);
+    padding: 16px;
+  }
+  .detail-cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; margin-top: 12px; }
+  .item-row {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 7px 8px; border-bottom: 1px solid var(--line);
+  }
+  .item-row:last-child { border-bottom: none; }
+  .item-id { color: var(--cyan); flex-shrink: 0; }
+  .item-link { font-size: 11px; color: var(--red); margin-left: auto; flex-shrink: 0; }
+
+  .sidebar { background: #0a0d13; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .feed-item { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .feed-head { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+  .feed-proj { color: var(--cyan); font-weight: 700; }
+  .brief-box {
+    background: #05070a;
+    border: 1px solid var(--line);
+    padding: 10px;
+    font-size: 11px;
+    color: #93c5fd;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .detail-cols { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand"><span class="pulse"></span> TRK // FLEET CONTROL WALLBOARD</div>
+    <div style="color: var(--muted); font-size: 11px;">HOST: falcon.tail1bb842.ts.net &nbsp;|&nbsp; SYNC: LIVE</div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="layout">
+    <div class="main">
+      <div class="sec-head">
+        <span>Project Telemetry (click tile to inspect)</span>
+        <span id="filter-status">5 projects across 4 hosts</span>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="detail-panel" id="detail"></div>
+    </div>
+    <aside class="sidebar">
+      <div>
+        <div class="sec-head"><span>Live Agent Event Stream</span><span>tail -f</span></div>
+        <div id="feed"></div>
+      </div>
+      <div>
+        <div class="sec-head"><span>Agent CLI Snapshot</span><span id="brief-tokens"></span></div>
+        <div class="brief-box" id="brief-box"></div>
+      </div>
+    </aside>
+  </div>
+<script src="data.js"></script>
+<script src="nav.js"></script>
+<script>
+  const { projects, items } = window.TRACKER_DATA;
+  const H = window.TRACKER_HELPERS;
+  let selectedSlug = projects[0].slug;
+
+  function renderKpis() {
+    const nonGoal = items.filter(i => i.type !== "goal");
+    const wip = nonGoal.filter(i => i.status === "wip").length;
+    const bugs = nonGoal.filter(i => i.type === "bug" && i.status !== "done").length;
+    const blocked = nonGoal.filter(i => i.status === "blocked").length;
+    const done = nonGoal.filter(i => i.status === "done").length;
+    const avgTok = Math.round(projects.reduce((a, p) => a + p.tokenBriefSize, 0) / projects.length);
+    document.getElementById("kpis").innerHTML = `
+      <div class="kpi"><div class="kpi-label">Active WIP</div><div class="kpi-val c-amber">${wip}</div></div>
+      <div class="kpi"><div class="kpi-label">Open Bugs</div><div class="kpi-val c-red">${bugs}</div></div>
+      <div class="kpi"><div class="kpi-label">Blocked Items</div><div class="kpi-val c-red">${blocked}</div></div>
+      <div class="kpi"><div class="kpi-label">Shipped / Done</div><div class="kpi-val c-green">${done}/${nonGoal.length}</div></div>
+      <div class="kpi"><div class="kpi-label">Avg Brief Cost</div><div class="kpi-val c-cyan">${avgTok} tok</div></div>
+    `;
+  }
+
+  function renderGrid() {
+    document.getElementById("grid").innerHTML = projects.map(p => {
+      const s = H.projectStats(p.slug);
+      const doneW = s.total ? (s.done / s.total) * 100 : 100;
+      const wipW = s.total ? (s.wip.length / s.total) * 100 : 0;
+      const blkW = s.total ? (s.blocked.length / s.total) * 100 : 0;
+      const highlights = [...s.openBugs, ...s.wip, ...s.blocked].slice(0, 3);
+      return `
+        <div class="tile ${p.health} ${p.slug === selectedSlug ? "selected" : ""}" onclick="selectProj('${p.slug}')">
+          <div class="tile-top">
+            <span class="proj-name">${p.name}</span>
+            <span class="ver-tag">${p.version} &rarr; ${p.nextVersion}</span>
+          </div>
+          <div class="meta-row">
+            <span>host:${p.host}</span>
+            <span>upd:${p.lastActivity}</span>
+            <span>brief:${p.tokenBriefSize}t</span>
+          </div>
+          <div class="summary">${p.summary}</div>
+          <div class="bar-track">
+            <div class="bar-done" style="width:${doneW}%"></div>
+            <div class="bar-wip" style="width:${wipW}%"></div>
+            <div class="bar-blk" style="width:${blkW}%"></div>
+          </div>
+          <div class="mini-list">
+            ${highlights.length ? highlights.map(i => `
+              <div class="mini-item">
+                <span class="badge ${i.type === "bug" ? "b-bug" : i.status === "blocked" ? "b-blk" : "b-wip"}">${i.type === "bug" ? "BUG" : i.status}</span>
+                <span style="color:var(--cyan)">#${i.id}</span>
+                <span>${i.title}</span>
+              </div>
+            `).join("") : `<div class="mini-item" style="color:var(--green)">ALL CLEAR — no open bugs or active blockers</div>`}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function renderDetail() {
+    const p = projects.find(x => x.slug === selectedSlug);
+    const pItems = H.byProject(selectedSlug);
+    const goals = pItems.filter(i => i.type === "goal");
+    const openBugs = pItems.filter(i => i.type === "bug" && i.status !== "done");
+    const others = pItems.filter(i => i.type !== "goal");
+
+    document.getElementById("detail").innerHTML = `
+      <div class="sec-head">
+        <span>INSPECTOR // ${p.name} (${p.repo})</span>
+        <span class="ver-tag">${p.version}</span>
+      </div>
+      <div class="detail-cols">
+        <div>
+          <div class="sec-head"><span>Roadmap Goals &amp; Items</span><span>${others.length} items</span></div>
+          ${goals.map(g => {
+            const prog = H.goalProgress(g.id);
+            const kids = H.descendantsOf(g.id);
+            return `
+              <div style="margin-bottom:14px; border:1px solid var(--line); padding:10px; background:#0a0e15;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+                  <strong style="color:#fff">#${g.id} ${g.title}</strong>
+                  <span style="color:var(--green)">${prog.done}/${prog.total} done (${prog.pct}%)</span>
+                </div>
+                ${kids.map(k => `
+                  <div class="item-row">
+                    <span class="badge b-${k.type === "bug" ? "bug" : k.status === "blocked" ? "blk" : k.status}">${k.type === "bug" ? "bug" : k.status}</span>
+                    <span class="item-id">#${k.id}</span>
+                    <span>${k.title}</span>
+                    ${k.parentId && k.parentId !== g.id ? `<span class="item-link">&rarr; #${k.parentId}</span>` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          }).join("")}
+        </div>
+        <div>
+          <div class="sec-head"><span>Bugs Linked to Features</span><span class="c-red">${openBugs.length} open</span></div>
+          ${openBugs.length ? openBugs.map(b => {
+            const parent = H.byId(b.parentId);
+            return `
+              <div style="border:1px solid rgba(239,68,68,0.4); background:rgba(239,68,68,0.06); padding:10px; margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+                  <strong class="c-red">#${b.id} [${b.priority}] ${b.title}</strong>
+                </div>
+                <div style="font-size:11px; color:#cbd5e1; margin-bottom:6px;">${b.body}</div>
+                <div style="font-size:11px; color:var(--amber);">Linked to: #${parent ? parent.id + " " + parent.title : "project"}</div>
+              </div>
+            `;
+          }).join("") : `<div style="color:var(--green); padding:12px; border:1px solid var(--line);">Zero open bugs on ${p.name}.</div>`}
+        </div>
+      </div>
+    `;
+    document.getElementById("brief-box").textContent = `$ trk brief -p ${p.slug}\n` + H.renderBrief(p.slug);
+    document.getElementById("brief-tokens").textContent = `${p.tokenBriefSize} tokens`;
+  }
+
+  function renderFeed() {
+    const evs = H.allRecentEvents().slice(0, 10);
+    document.getElementById("feed").innerHTML = evs.map(e => `
+      <div class="feed-item">
+        <div class="feed-head">
+          <span><span class="feed-proj">${e.project}</span> #${e.itemId}</span>
+          <span>${e.by} &middot; ${e.at}</span>
+        </div>
+        <div style="color:#cbd5e1;">${e.text}</div>
+      </div>
+    `).join("");
+  }
+
+  window.selectProj = (slug) => { selectedSlug = slug; renderGrid(); renderDetail(); };
+  renderKpis(); renderGrid(); renderDetail(); renderFeed();
+</script>
+</body>
+</html>

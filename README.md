@@ -1,0 +1,97 @@
+# issue-tracker
+
+A small issue tracker built for coding agents. One Rust (Axum) server backed by Postgres, a Vue 3 dashboard for humans, and `trk`, a CLI that agents on remote machines use to read a project brief and update items.
+
+Items are goals, features, tasks or bugs. Status is `idea`, `todo`, `wip`, `blocked` or `done`, and priority runs `p1` to `p3`. `trk brief` prints a compact, token-cheap summary of a project so an agent can pick up where the last one stopped.
+
+## Quick start (Docker Compose)
+
+```sh
+cp docker-compose.example.yml docker-compose.yml
+cp .env.example .env    # set POSTGRES_PASSWORD and TRACKER_TOKEN at minimum
+docker compose up -d --build
+```
+
+The dashboard and API are at `http://127.0.0.1:8080` (`/api/health` returns `{"ok":true}`). Migrations run on startup.
+
+The port binds to `127.0.0.1` by default so a reverse proxy (Caddy, nginx, Tailscale Serve) can sit in front. Set `BIND_HOST=0.0.0.0` in `.env` to expose it directly.
+
+### Configuration
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `tracker` | Used by both containers |
+| `BIND_HOST` | `127.0.0.1` | Host interface for the published port |
+| `PORT` | `8080` | Host port |
+| `TRACKER_TOKEN` | empty | Bearer token for the API, dashboard login and `trk`. Empty means no auth |
+| `AI_BASE_URL` | empty | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Empty disables summaries and `draft` |
+| `AI_MODEL` | `default` | Model name sent to the AI endpoint |
+| `AI_API_KEY` | empty | Sent as a bearer token to the AI endpoint |
+
+The server itself reads `DATABASE_URL` (required), `BIND_ADDR` (default `0.0.0.0:8080`) and `STATIC_DIR` (serves the built dashboard if set). Compose wires these for you.
+
+## Local development
+
+You need Rust, pnpm and a Postgres you can reach.
+
+```sh
+# API on :8080
+DATABASE_URL=postgres://tracker:tracker@localhost:5432/tracker cargo run --bin server
+
+# Dashboard on :5173, proxies /api to :8080
+cd web && pnpm install && pnpm dev
+```
+
+The quickest throwaway database is the Compose one: `docker compose up -d postgres` plus a `ports: ["5432:5432"]` entry on that service.
+
+## Installing `trk` on remote servers
+
+Build once, then copy the binary to each machine that runs agents (T3 Code servers, CI boxes, laptops).
+
+```sh
+cargo build --release --bin trk
+scp target/release/trk user@host:~/.local/bin/trk
+```
+
+On each host, point it at the tracker:
+
+```sh
+export TRACKER_URL=https://tracker.example.com
+export TRACKER_TOKEN=<same value as the server's TRACKER_TOKEN>
+```
+
+Put those in `~/.profile` or wherever the agent's shell picks up its environment. The binary is built on the build machine's libc, so build on (or for) the oldest distro you deploy to.
+
+## `trk` cheat sheet
+
+Run `trk help` or `trk <command> --help` for every flag. The project is inferred from the current repo's git remote; pass `-p <slug>` to override.
+
+| Command | What it does |
+| --- | --- |
+| `trk init <slug>` | Register the current repo as a project |
+| `trk projects` | List projects |
+| `trk brief` | Print the agent brief: focus, blocked, in progress, open bugs, next up |
+| `trk ls` | List open items (`--all`, `--status`, `--type`, `-q`) |
+| `trk show <id>` | Show one item with its notes and links |
+| `trk add <type> "<title>"` | Create a goal, feature, task or bug (`--pri`, `--parent`, `--blocks`, `--body`) |
+| `trk set <id> <status> [note]` | Update status and optional note (`--pri`, `--parent`, `--title`) |
+| `trk done <id> [note]` | Mark an item done with an optional note |
+| `trk note <id> "<text>"` | Append a note to an item's history |
+| `trk link <from> <to> [relation]` | Link two items (`blocks` by default, or `relates_to`) |
+| `trk unlink <from> <to> [relation]` | Remove a link between two items |
+| `trk rm <id>` | Delete an item |
+| `trk focus ["<text>"]` | Show, set, or `--clear` the pinned directive printed first in `brief` |
+| `trk version <ver> [--next <ver>]` | Update the project's current and next version |
+| `trk draft ["<text>"] [--save]` | Turn raw notes (arg or stdin) into proposed items |
+
+## AGENTS.md snippet
+
+Drop this into the global agent instructions on each server:
+
+```md
+- Run `trk brief` before starting work in any repo and follow its focus line.
+- Before coding, run `trk set <id> wip` on the item you take, or `trk add task "..."` if none fits.
+- Log decisions and dead ends with `trk note <id> "..."` as you go.
+- File bugs you find out of scope with `trk add bug "..." --parent <feature_id>`.
+- When finished, run `trk done <id> "<short note>"` summarizing what changed.
+```
