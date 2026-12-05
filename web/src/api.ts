@@ -68,6 +68,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 const enc = encodeURIComponent;
+const WEB_WORKER = { agent: "human", machine: "web" };
 
 export const api = {
   authStatus: () => req<AuthStatusResponse>("GET", "/auth/status"),
@@ -83,10 +84,12 @@ export const api = {
   draft: (slug: string, raw_text: string) => req<DraftResponse>("POST", `/projects/${enc(slug)}/draft`, { raw_text }),
 
   items: (slug: string) => req<ItemDto[]>("GET", `/projects/${enc(slug)}/items`),
-  createItem: (slug: string, i: NewItem) => req<ItemDto>("POST", `/projects/${enc(slug)}/items`, i),
-  patchItem: (id: number, p: ItemPatch) => req<ItemDto>("PATCH", `/items/${id}`, p),
+  createItem: (slug: string, i: NewItem) => req<ItemDto>("POST", `/projects/${enc(slug)}/items`, { ...WEB_WORKER, ...i }),
+  patchItem: (id: number, p: ItemPatch) => req<ItemDto>("PATCH", `/items/${id}`, { ...WEB_WORKER, ...p }),
+  promoteItem: (id: number) => req<ItemDto>("POST", `/items/${id}/promote`, WEB_WORKER),
   deleteItem: (id: number) => req<void>("DELETE", `/items/${id}`),
-  addEvent: (id: number, body: string, actor = "human") => req<EventDto>("POST", `/items/${id}/events`, { body, actor }),
+  addEvent: (id: number, body: string, actor = "human") =>
+    req<EventDto>("POST", `/items/${id}/events`, { body, actor, machine: WEB_WORKER.machine }),
   addLink: (id: number, to_id: number, relation: Relation) =>
     req<ItemLinkDto>("POST", `/items/${id}/links`, { to_id, relation }),
   removeLink: (id: number, to_id: number, relation: Relation) =>

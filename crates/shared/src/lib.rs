@@ -43,6 +43,10 @@ pub struct EventDto {
     pub id: i64,
     pub item_id: i64,
     pub actor: String,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub model: String,
     pub body: String,
     pub created_at: DateTime<Utc>,
 }
@@ -58,6 +62,10 @@ pub struct ItemDto {
     pub title: String,
     pub body: String,
     pub agent: String,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub model: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub links: Vec<ItemLinkDto>,
@@ -136,6 +144,8 @@ pub struct CreateItem {
     pub title: String,
     pub body: Option<String>,
     pub agent: Option<String>,
+    pub machine: Option<String>,
+    pub model: Option<String>,
     #[serde(default)]
     pub links: Vec<ItemLinkDto>,
 }
@@ -151,13 +161,27 @@ pub struct UpdateItem {
     pub title: Option<String>,
     pub body: Option<String>,
     pub agent: Option<String>,
+    pub machine: Option<String>,
+    pub model: Option<String>,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PromoteItem {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub priority: Option<String>,
+    pub agent: Option<String>,
+    pub machine: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateEvent {
     pub body: String,
     pub actor: Option<String>,
+    pub machine: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,11 +257,11 @@ pub fn estimate_tokens(text: &str) -> i64 {
     (text.len() as i64 / 4).max(1)
 }
 
-/// Item counts for a project. Goals are containers and do not count toward progress.
+/// Item counts for a project. Goals and ideas do not count toward progress.
 /// `approx_brief_tokens` is left at 0 for the caller to fill.
 pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
     let mut s = ProjectStats::default();
-    for it in items.iter().filter(|i| i.item_type != "goal") {
+    for it in items.iter().filter(|i| !matches!(i.item_type.as_str(), "goal" | "idea")) {
         s.total += 1;
         match it.status.as_str() {
             "done" => s.done += 1,
@@ -294,7 +318,7 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
         "bugs",
         sorted
             .iter()
-            .filter(|i| i.item_type == "bug" && matches!(i.status.as_str(), "todo" | "idea"))
+            .filter(|i| i.item_type == "bug" && i.status == "todo")
             .map(|i| {
                 let mut row = format!("#{} [{}] {}", i.id, i.priority, i.title);
                 if let Some(p) = i.parent_id {
@@ -308,7 +332,7 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
         "next",
         sorted
             .iter()
-            .filter(|i| i.status == "todo" && i.item_type != "bug" && i.item_type != "goal")
+            .filter(|i| i.status == "todo" && !matches!(i.item_type.as_str(), "bug" | "goal" | "idea"))
             .take(5)
             .map(typed)
             .collect(),
@@ -367,6 +391,8 @@ mod tests {
             title: format!("item {id}"),
             body: String::new(),
             agent: "human".into(),
+            machine: String::new(),
+            model: String::new(),
             created_at: Utc::now(),
             updated_at: Utc::now(),
             links: vec![],
@@ -401,14 +427,17 @@ mod tests {
             item(6, "task", "done", "p1", None),
             item(7, "goal", "todo", "p1", None),
             item(8, "feature", "review", "p2", None),
+            item(9, "idea", "todo", "p1", None),
+            item(10, "idea", "wip", "p2", None),
+            item(11, "idea", "blocked", "p1", None),
         ];
         let brief = format_brief(&project("ship auth"), &items);
         assert_eq!(
             brief,
             "proj: demo v0.1.0 -> v0.2.0\n\
              focus: ship auth\n\
-             blocked:\n  #3 [p2 task] item 3\n\
-             wip:\n  #1 [p1 goal] item 1\n\
+             blocked:\n  #11 [p1 idea] item 11\n  #3 [p2 task] item 3\n\
+             wip:\n  #1 [p1 goal] item 1\n  #10 [p2 idea] item 10\n\
              review:\n  #8 [p2 feature] item 8\n\
              bugs:\n  #4 [p1] item 4 -> #2\n\
              next:\n  #5 [p1 task] item 5\n  #2 [p3 feature] item 2\n"
@@ -428,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn stats_exclude_goals() {
+    fn stats_exclude_goals_and_ideas() {
         let items = vec![
             item(1, "goal", "done", "p1", None),
             item(2, "task", "done", "p2", None),
@@ -436,6 +465,9 @@ mod tests {
             item(4, "bug", "blocked", "p1", None),
             item(5, "bug", "done", "p1", None),
             item(6, "feature", "review", "p2", None),
+            item(7, "idea", "todo", "p2", None),
+            item(8, "idea", "wip", "p1", None),
+            item(9, "idea", "done", "p2", None),
         ];
         let s = project_stats(&items);
         assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (5, 2, 2, 1, 1, 40));

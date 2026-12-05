@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { age, api, toastError } from "../api";
-import type { ItemDto, Priority, ProjectDto } from "../types";
+import { workerLabel, type ItemDto, type Priority, type ProjectDto } from "../types";
 import ProgressBar from "./ProgressBar.vue";
 import ProjectStatus from "./ProjectStatus.vue";
 import RepoLink from "./RepoLink.vue";
@@ -169,7 +169,12 @@ const sorted = computed(() => {
                 <span class="ts mono"><TypeChip :type="i.item_type" /> {{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
               </span>
               <span class="tr mono">
-                <span v-if="i.agent" class="ag" :class="{ 'c-copper': i.status === 'wip' }">{{ i.agent }}</span>
+                <span
+                  v-if="workerLabel(i.machine, i.model, i.agent)"
+                  class="ag"
+                  :class="{ 'c-copper': i.status === 'wip' }"
+                  :title="workerLabel(i.machine, i.model, i.agent)"
+                >{{ workerLabel(i.machine, i.model, i.agent) }}</span>
                 <span :title="i.updated_at">{{ age(i.updated_at) }}</span>
                 <span :class="`pri-${i.priority}`">{{ i.priority.toUpperCase() }}</span>
               </span>
@@ -256,7 +261,7 @@ li + li { border-top: 1px solid var(--line); }
 .ts { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ts > .chip { margin-right: 4px; }
 .tr { display: flex; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 3px; }
-.tr .ag { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.tr .ag { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .pri-p1 { color: var(--red); font-weight: 600; }
 .more { margin-top: 8px; }
 

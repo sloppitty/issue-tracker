@@ -61,8 +61,8 @@ Reply with exactly 2-3 plain sentences: current state, what is in progress or bl
 No markdown, no lists, no preamble.";
 
 pub const DRAFT_PROMPT: &str = "You convert rough notes into tracker items. Reply with ONLY a JSON array, no prose, no code fences. \
-Each element: {\"item_type\": \"goal|feature|task|bug\", \"status\": \"idea|todo\", \"priority\": \"p1|p2|p3\", \
-\"parent_id\": <id of an existing goal/feature or null>, \"title\": \"short imperative title\", \"body\": \"details or empty string\"}.";
+Each element: {\"item_type\": \"goal|idea|feature|task|bug\", \"status\": \"todo\", \"priority\": \"p1|p2|p3\", \
+\"parent_id\": <id of an existing goal/feature/idea or null>, \"title\": \"short imperative title\", \"body\": \"details or empty string\"}.";
 
 /// Deterministic 2-3 sentence summary from project stats.
 pub fn fallback_summary(p: &ProjectDto) -> String {
@@ -98,8 +98,8 @@ pub fn parse_draft_json(reply: &str, valid_parents: &[i64]) -> Option<Vec<DraftP
         .filter_map(|v| {
             let title = v["title"].as_str()?.trim();
             (!title.is_empty()).then(|| DraftProposal {
-                item_type: pick(&v["item_type"], &["goal", "feature", "task", "bug"], "task"),
-                status: pick(&v["status"], &["idea", "todo", "wip", "review", "blocked", "done"], "todo"),
+                item_type: pick(&v["item_type"], &["goal", "idea", "feature", "task", "bug"], "task"),
+                status: pick(&v["status"], &["todo", "wip", "review", "blocked", "done"], "todo"),
                 priority: pick(&v["priority"], &["p1", "p2", "p3"], "p2"),
                 parent_id: v["parent_id"].as_i64().filter(|id| valid_parents.contains(id)),
                 title: title.to_string(),
@@ -138,7 +138,7 @@ pub fn heuristic_draft(raw: &str) -> Vec<DraftProposal> {
                 if has(&["bug", "fix", "crash", "crashes", "broken", "error", "regression"]) {
                     ("bug", "todo", "p1")
                 } else if has(&["idea", "later", "maybe", "someday"]) {
-                    ("task", "idea", "p3")
+                    ("idea", "todo", "p3")
                 } else if has(&["goal", "milestone", "epic"]) {
                     ("goal", "todo", "p2")
                 } else if has(&["feature", "add", "support", "implement"]) {
@@ -183,7 +183,7 @@ mod tests {
             kinds(&got),
             [
                 ("bug", "todo", "p1", "Login crashes on empty password"),
-                ("task", "idea", "p3", "idea: dark mode later"),
+                ("idea", "todo", "p3", "idea: dark mode later"),
                 ("feature", "todo", "p2", "add CSV export"),
                 ("task", "todo", "p1", "write docs ASAP"),
                 ("task", "todo", "p2", "prefix handling"),
@@ -195,9 +195,16 @@ mod tests {
     #[test]
     fn parses_and_sanitizes_ai_json() {
         let reply = "```json\n[{\"item_type\":\"BUG\",\"status\":\"weird\",\"priority\":\"p1\",\"parent_id\":7,\"title\":\" Fix it \",\"body\":\"x\"},\
-                     {\"item_type\":\"feature\",\"parent_id\":99,\"title\":\"Feat\"},{\"title\":\"\"}]\n```";
+                     {\"item_type\":\"feature\",\"parent_id\":99,\"title\":\"Feat\"},{\"item_type\":\"IDEA\",\"title\":\"Try it\"},{\"title\":\"\"}]\n```";
         let got = parse_draft_json(reply, &[7]).unwrap();
-        assert_eq!(kinds(&got), [("bug", "todo", "p1", "Fix it"), ("feature", "todo", "p2", "Feat")]);
+        assert_eq!(
+            kinds(&got),
+            [
+                ("bug", "todo", "p1", "Fix it"),
+                ("feature", "todo", "p2", "Feat"),
+                ("idea", "todo", "p2", "Try it"),
+            ]
+        );
         assert_eq!(got[0].parent_id, Some(7));
         assert_eq!(got[1].parent_id, None);
         assert!(parse_draft_json("not json", &[]).is_none());

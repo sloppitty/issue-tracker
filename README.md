@@ -2,7 +2,7 @@
 
 A small issue tracker built for coding agents. One Rust (Axum) server backed by Postgres, a Vue 3 dashboard for humans, and `trk`, a CLI that agents on remote machines use to read a project brief and update items.
 
-Items are goals, features, tasks or bugs. Status is `idea` (not committed to yet), `todo`, `wip`, `review` (finished but not merged to main yet), `blocked` or `done`, and priority runs `p1` to `p3`. `trk brief` prints a compact, token-cheap summary of a project so an agent can pick up where the last one stopped.
+Items are goals, ideas, features, tasks or bugs. Status is `todo`, `wip`, `review` (finished but not merged to main yet), `blocked` or `done`, and priority runs `p1` to `p3`. `trk brief` prints a compact, token-cheap summary of a project so an agent can pick up where the last one stopped.
 
 ## Quick start (Docker Compose)
 
@@ -74,6 +74,8 @@ On each host, point it at the tracker:
 ```sh
 export TRACKER_URL=https://tracker.example.com
 export TRACKER_TOKEN=<same value as the server's TRACKER_TOKEN>
+export TRACKER_MODEL=<model name>     # required for agent writes (or pass --model)
+# export TRACKER_MACHINE=<host>       # optional; defaults to local hostname
 ```
 
 Put those in `~/.profile` or wherever the agent's shell picks up its environment.
@@ -92,7 +94,7 @@ One-time GitHub setup: add a repository secret `DOCKERHUB_TOKEN` holding a Docke
 
 ## `trk` cheat sheet
 
-Run `trk help` or `trk <command> --help` for every flag. The project is inferred from the current repo's git remote; pass `-p <slug>` to override.
+Run `trk help` or `trk <command> --help` for every flag. The project is inferred from the current repo's git remote; pass `-p <slug>` to override. Write commands record `machine` (local hostname, or `--machine` / `TRACKER_MACHINE`) and require `--model` / `TRACKER_MODEL` for agents (optional when `--agent human`).
 
 | Command | What it does |
 | --- | --- |
@@ -101,8 +103,9 @@ Run `trk help` or `trk <command> --help` for every flag. The project is inferred
 | `trk brief` | Print the agent brief: focus, blocked, in progress, in review, open bugs, next up |
 | `trk ls` | List open items (`--all`, `--status`, `--type`, `-q`) |
 | `trk show <id>` | Show one item with its notes and links |
-| `trk add <type> "<title>"` | Create a goal, feature, task or bug (`--pri`, `--parent`, `--blocks`, `--body`) |
+| `trk add <type> "<title>"` | Create a goal, idea, feature, task or bug (`--pri`, `--parent`, `--blocks`, `--body`) |
 | `trk set <id> <status> [note]` | Update status and optional note (`--pri`, `--parent`, `--title`) |
+| `trk promote <id> [title]` | Promote an idea to a child feature and mark the idea done |
 | `trk done <id> [note]` | Mark an item done with an optional note (once it's on `main`) |
 | `trk note <id> "<text>"` | Append a note to an item's history |
 | `trk link <from> <to> [relation]` | Link two items (`blocks` by default, or `relates_to`) |
@@ -124,6 +127,6 @@ Drop this into the global agent instructions on each server:
 - File bugs you find out of scope with `trk add bug "..." --parent <feature_id>`.
 - Finished but not merged to main yet: `trk set <id> review "<PR or branch>"`.
 - Only once the change is on main, run `trk done <id> "<short note>"` summarizing what changed.
-- Status follows how committed the outcome is, not whether you are busy on it. Suggestions, explorations, redesigns and prototypes are `--status idea` even while you produce them (log progress with `trk note`); use `todo` or `wip` only for a change the user has decided to ship. Promote with `trk set <id> todo`.
+- Use `trk add idea "..."` for uncommitted explorations, redesigns, and prototypes. Ideas track normal status (`todo`, `wip`, `done`) without affecting project progress or `brief`'s `next` list; run `trk promote <id>` once approved to create a child feature and close the idea.
 - Add future work only once the user agrees to track it.
 ```

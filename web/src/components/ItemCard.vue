@@ -10,7 +10,7 @@ let typingNoteId: number | null = null; // card unmounted while its note field h
 
 <script setup lang="ts">
 import { age, api, toast, toastError } from "../api";
-import { STATUSES, type ItemDto, type Priority, type Relation, type Status } from "../types";
+import { STATUSES, workerLabel, type ItemDto, type Priority, type Relation, type Status } from "../types";
 import TypeChip from "./TypeChip.vue";
 
 /** One row in a `.group` list. Click the title to open notes, links and delete. */
@@ -66,10 +66,11 @@ const linkTo = ref<number | "">("");
 const NEXT_PRI: Record<Priority, Priority> = { p1: "p2", p2: "p3", p3: "p1" };
 
 const openBug = computed(() => props.item.item_type === "bug" && props.item.status !== "done");
+const worker = computed(() => workerLabel(props.item.machine, props.item.model, props.item.agent));
 /** Glyph class: status wins; an untouched bug gets a red ring so it stands out from plain todos. */
 const dot = computed(() => {
   const s = props.item.status;
-  return openBug.value && (s === "todo" || s === "idea") ? "bug" : s;
+  return openBug.value && s === "todo" ? "bug" : s;
 });
 const parent = computed(() => (props.item.parent_id == null ? undefined : props.byId.get(props.item.parent_id)));
 const linkTargets = computed(() =>
@@ -122,6 +123,13 @@ async function setStatus(ev: Event) {
   const ok = await mutate(() => api.patchItem(props.item.id, { status }), `#${props.item.id} moved to ${status}`);
   if (!ok) el.value = props.item.status; // revert the uncontrolled select on failure
 }
+async function promote() {
+  let created: ItemDto | undefined;
+  await mutate(async () => {
+    created = await api.promoteItem(props.item.id);
+  });
+  if (created) toast(`Promoted #${props.item.id} → feature #${created.id}`);
+}
 
 let disarm: ReturnType<typeof setTimeout> | undefined;
 function del() {
@@ -157,10 +165,17 @@ const removeLink = (to: number, rel: Relation) =>
   mutate(() => api.removeLink(props.item.id, to, rel), `Removed link to #${to}`);
 
 const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
+
+function toggleCard(ev: MouseEvent) {
+  const el = ev.target as HTMLElement | null;
+  if (el?.closest("button, select, input, textarea, a, .drawer")) return;
+  if (window.getSelection()?.toString()) return;
+  expanded.value = !expanded.value;
+}
 </script>
 
 <template>
-  <div ref="root" class="it" :class="[item.status, `type-${item.item_type}`, { busy, flash, open: expanded }]" :data-item-id="item.id">
+  <div ref="root" class="it" :class="[item.status, `type-${item.item_type}`, { busy, flash, open: expanded }]" :data-item-id="item.id" @click="toggleCard">
     <span class="dot" :class="dot"></span>
 
     <div class="main">
@@ -182,10 +197,19 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
     </div>
 
     <div class="r mono">
-      <span v-if="item.agent" class="ag" :class="{ live: item.status === 'wip' }">{{ item.agent }}</span>
+      <span v-if="worker" class="ag" :class="{ live: item.status === 'wip' }" :title="worker">{{ worker }}</span>
       <span :title="item.updated_at">{{ age(item.updated_at) }}</span>
       <button class="pri" :class="`pri-${item.priority}`" title="Priority: click to cycle" :disabled="busy" @click="cyclePri">
         {{ item.priority.toUpperCase() }}
+      </button>
+      <button
+        v-if="item.item_type === 'idea' && item.status !== 'done'"
+        class="promote"
+        title="Create a follow-up feature under this idea and mark the idea done"
+        :disabled="busy"
+        @click="promote"
+      >
+        Promote
       </button>
       <select class="st" title="Change status" aria-label="Status" :value="item.status" :disabled="busy" @change="setStatus">
         <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
@@ -196,7 +220,7 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
       <div class="d-h">Notes</div>
       <div v-for="e in item.events" :key="e.id" class="ev">
         <span class="mono ev-at" :title="e.created_at">{{ age(e.created_at) }}</span>
-        <span class="mono ev-by">{{ e.actor }}</span>
+        <span class="mono ev-by" :title="workerLabel(e.machine, e.model, e.actor)">{{ workerLabel(e.machine, e.model, e.actor) }}</span>
         <span class="ev-body">{{ e.body }}</span>
       </div>
       <div v-if="!item.events.length" class="none">No notes yet.</div>
@@ -236,10 +260,11 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 <style scoped>
 .it {
   display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 0 12px; align-items: start;
-  padding: 12px 16px; transition: background 0.5s, opacity 0.12s;
+  padding: 12px 16px; transition: background 0.15s, opacity 0.12s; cursor: pointer;
   /* Type accent: a thin rule on the left edge, well clear of the status dot. */
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 70%, transparent);
 }
+.it:not(.open):hover { background: color-mix(in srgb, var(--card) 55%, transparent); }
 .it.done { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 22%, transparent); }
 .it + .it { border-top: 1px solid var(--line); }
 .it.busy { opacity: 0.6; }
@@ -261,22 +286,28 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 .sub > .chip + span::before { content: none; }
 
 .r { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 1px; }
-.ag { color: var(--muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.ag { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .ag.live { color: var(--copper); }
 .pri { background: none; border: none; color: var(--faint); font: inherit; cursor: pointer; padding: 2px 0; border-radius: 4px; }
 .pri:hover:not(:disabled) { color: var(--text); }
 .pri-p1 { color: var(--red); font-weight: 600; }
+.promote {
+  background: transparent; border: 1px solid color-mix(in srgb, var(--type-feature) 45%, transparent);
+  border-radius: 99px; padding: 2px 10px; font: inherit; color: var(--type-feature); cursor: pointer;
+}
+.promote:hover:not(:disabled) { background: color-mix(in srgb, var(--type-feature) 14%, transparent); border-color: var(--type-feature); }
+.promote:disabled { opacity: 0.5; cursor: default; }
 .st {
   appearance: none; width: auto; background: transparent; border: 1px solid var(--line-hi); border-radius: 99px;
   padding: 2px 10px; font: inherit; color: var(--muted); cursor: pointer; text-align: center;
 }
 .st:hover:not(:disabled), .st:focus { border-color: var(--muted); color: var(--text); }
 
-.drawer { grid-column: 2 / -1; margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }
+.drawer { grid-column: 2 / -1; margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); cursor: default; }
 .d-h { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
 .ev { display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 4px 0; }
 .ev-at { flex: none; min-width: 64px; font-size: 12px; color: var(--faint); }
-.ev-by { flex: none; min-width: 56px; font-size: 12px; color: var(--muted); }
+.ev-by { flex: none; min-width: 56px; max-width: 180px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ev-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .none { font-size: 13px; color: var(--faint); padding: 2px 0; }
 .d-form { margin-top: 8px; }
