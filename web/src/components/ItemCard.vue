@@ -264,7 +264,7 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
   appearance: none; width: auto; background: transparent; border: 1px solid var(--line-hi); border-radius: 99px;
   padding: 2px 10px; font: inherit; color: var(--muted); cursor: pointer; text-align: center;
 }
-.st:hover:not(:disabled) { border-color: var(--muted); color: var(--text); }
+.st:hover:not(:disabled), .st:focus { border-color: var(--muted); color: var(--text); }
 
 .drawer { grid-column: 2 / -1; margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }
 .d-h { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
@@ -280,6 +280,6 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 @media (max-width: 640px) {
   .it { grid-template-columns: 8px minmax(0, 1fr); }
   .r, .drawer { grid-column: 2; }
-  .r { margin-top: 8px; }
+  .r { margin-top: 8px; flex-wrap: wrap; }
 }
 </style>

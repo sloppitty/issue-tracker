@@ -167,7 +167,7 @@ const sorted = computed(() => {
                 <span class="ts mono">{{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
               </span>
               <span class="tr mono">
-                <span v-if="i.agent" :class="{ 'c-copper': i.status === 'wip' }">{{ i.agent }}</span>
+                <span v-if="i.agent" class="ag" :class="{ 'c-copper': i.status === 'wip' }">{{ i.agent }}</span>
                 <span :title="i.updated_at">{{ age(i.updated_at) }}</span>
                 <span :class="`pri-${i.priority}`">{{ i.priority.toUpperCase() }}</span>
               </span>
@@ -253,6 +253,7 @@ li + li { border-top: 1px solid var(--line); }
 .tt { font-weight: 500; font-size: 14.5px; line-height: 1.4; }
 .ts { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr { display: flex; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 3px; }
+.tr .ag { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 .pri-p1 { color: var(--red); font-weight: 600; }
 .more { margin-top: 8px; }
 
