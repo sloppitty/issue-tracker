@@ -53,6 +53,7 @@ With Homebrew (macOS or Linux):
 
 ```sh
 brew tap sloppitty/issue-tracker https://github.com/sloppitty/issue-tracker
+brew trust sloppitty/issue-tracker    # newer Homebrew refuses untrusted third-party taps
 brew install trk
 brew upgrade trk    # after a new release
 ```
