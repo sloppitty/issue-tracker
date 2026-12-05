@@ -83,9 +83,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("tracker listening on {bind}");
     axum::serve(listener, app.with_state(state))
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            shutdown_signal().await;
             let _ = shutdown_tx.send(());
         })
         .await?;
     Ok(())
+}
+
+/// Resolves on Ctrl-C or SIGTERM. SIGTERM matters in containers: the server runs as PID 1
+/// there, and the kernel drops signals to PID 1 that have no handler, so `docker stop`
+/// would otherwise wait out its grace period and SIGKILL us.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
