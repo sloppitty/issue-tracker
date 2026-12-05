@@ -272,8 +272,8 @@ async fn create_project(
     .bind(req.name.unwrap_or_else(|| req.slug.clone()))
     .bind(req.repo.as_deref().map(normalize_repo_url).unwrap_or_default())
     .bind(req.host.unwrap_or_default())
-    .bind(req.version)
-    .bind(req.next_version)
+    .bind(&req.version)
+    .bind(req.next_version.or_else(|| req.version.as_deref().and_then(|v| default_next_version(v, None))))
     .bind(req.focus.unwrap_or_default())
     .bind(req.summary.unwrap_or_default())
     .execute(&st.db)
@@ -292,10 +292,15 @@ async fn update_project(
     Path(slug): Path<String>,
     Json(req): Json<UpdateProject>,
 ) -> ApiResult<Json<ProjectDto>> {
-    let old_version: String = sqlx::query_scalar("SELECT version FROM projects WHERE slug = $1")
-        .bind(&slug)
-        .fetch_one(&st.db)
-        .await?;
+    let (old_version, old_next): (String, String) =
+        sqlx::query_as("SELECT version, next_version FROM projects WHERE slug = $1")
+            .bind(&slug)
+            .fetch_one(&st.db)
+            .await?;
+    let next_version = req.next_version.or_else(|| {
+        let v = req.version.as_deref().filter(|v| *v != old_version)?;
+        default_next_version(v, Some(&old_next))
+    });
     sqlx::query(
         "UPDATE projects SET name = COALESCE($2, name), repo = COALESCE($3, repo), host = COALESCE($4, host),
            version = COALESCE($5, version), next_version = COALESCE($6, next_version),
@@ -307,7 +312,7 @@ async fn update_project(
     .bind(req.repo.as_deref().map(normalize_repo_url))
     .bind(req.host)
     .bind(&req.version)
-    .bind(req.next_version)
+    .bind(next_version)
     .bind(req.focus)
     .bind(req.summary)
     .execute(&st.db)

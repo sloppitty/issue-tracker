@@ -203,6 +203,31 @@ pub fn normalize_repo_url(raw: &str) -> String {
     format!("{host}/{}", path.trim_matches('/'))
 }
 
+/// Parses `v1.2.3` / `1.2` into numeric parts; ignores any `-pre`/`+build` suffix.
+fn version_parts(v: &str) -> Option<Vec<u64>> {
+    let core = v.trim().trim_start_matches(['v', 'V']);
+    let core = core.split(['-', '+']).next()?;
+    let parts = core.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u64>>>()?;
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// `v0.13.2` -> `v0.14.0`, keeping the `v` prefix if present. None if not semver-ish.
+pub fn bump_minor(v: &str) -> Option<String> {
+    let p = version_parts(v)?;
+    let prefix = if v.trim().starts_with(['v', 'V']) { "v" } else { "" };
+    Some(format!("{prefix}{}.{}.0", p[0], p[1] + 1))
+}
+
+/// The next version to store after `version` is set without an explicit next:
+/// keep `current_next` if it's still ahead, otherwise `version` +1 minor.
+pub fn default_next_version(version: &str, current_next: Option<&str>) -> Option<String> {
+    let cur = version_parts(version)?;
+    match current_next.and_then(version_parts) {
+        Some(next) if next > cur => None,
+        _ => bump_minor(version),
+    }
+}
+
 /// Rough token count (~4 bytes per token).
 pub fn estimate_tokens(text: &str) -> i64 {
     (text.len() as i64 / 4).max(1)
@@ -291,6 +316,24 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bumps_minor_versions() {
+        assert_eq!(bump_minor("v0.13.0").as_deref(), Some("v0.14.0"));
+        assert_eq!(bump_minor("1.2.3").as_deref(), Some("1.3.0"));
+        assert_eq!(bump_minor("v2.0").as_deref(), Some("v2.1.0"));
+        assert_eq!(bump_minor("v1.0.0-rc.1").as_deref(), Some("v1.1.0"));
+        assert_eq!(bump_minor("latest"), None);
+
+        // Stale next gets bumped; a next that's still ahead is kept.
+        assert_eq!(default_next_version("v0.13.0", Some("v0.2.0")).as_deref(), Some("v0.14.0"));
+        assert_eq!(default_next_version("v0.2.0", Some("v0.2.0")).as_deref(), Some("v0.3.0"));
+        assert_eq!(default_next_version("v0.1.1", Some("v0.2.0")), None);
+        assert_eq!(default_next_version("v0.5.0", Some("v1.0.0")), None);
+        assert_eq!(default_next_version("v0.1.0", None).as_deref(), Some("v0.2.0"));
+        assert_eq!(default_next_version("v0.1.0", Some("next")).as_deref(), Some("v0.2.0"));
+        assert_eq!(default_next_version("nightly", Some("v0.2.0")), None);
+    }
 
     #[test]
     fn normalizes_repo_urls() {
