@@ -10,7 +10,7 @@ const label = computed(() => repoLabel(props.repo));
 <template>
   <a
     v-if="href"
-    class="repo-link mono"
+    class="repo-link"
     :href="href"
     target="_blank"
     rel="noopener noreferrer"
@@ -29,17 +29,17 @@ const label = computed(() => repoLabel(props.repo));
       />
     </svg>
   </a>
-  <span v-else class="repo-link none mono">{{ repo ? label : "no repo" }}</span>
+  <span v-else class="repo-link">{{ repo ? label : "no repo" }}</span>
 </template>
 
 <style scoped>
+/* Inherits size and colour from wherever it sits (hero meta line, project card). */
 .repo-link {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
-  font-size: 11.5px; color: var(--muted); text-decoration: none; border-radius: 4px;
+  color: inherit; text-decoration: none; border-radius: 4px;
 }
-a.repo-link:hover { color: var(--copper); }
-a.repo-link:hover .rl-text { text-decoration: underline; text-underline-offset: 2px; }
+a.repo-link:hover { color: var(--text); }
+a.repo-link:hover .rl-text { text-decoration: underline; text-underline-offset: 3px; }
 .rl-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rl-icon { flex: none; opacity: 0.75; }
-.none { opacity: 0.7; }
+.rl-icon { flex: none; opacity: 0.8; }
 </style>

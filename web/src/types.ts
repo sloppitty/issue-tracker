@@ -1,10 +1,11 @@
 export type ItemType = "goal" | "feature" | "task" | "bug";
-export type Status = "idea" | "todo" | "wip" | "blocked" | "done";
+/** `review` = finished but not merged to main yet. */
+export type Status = "idea" | "todo" | "wip" | "review" | "blocked" | "done";
 export type Priority = "p1" | "p2" | "p3";
 export type Relation = "blocks" | "relates_to";
 
 export const ITEM_TYPES: ItemType[] = ["task", "feature", "bug", "goal"];
-export const STATUSES: Status[] = ["idea", "todo", "wip", "blocked", "done"];
+export const STATUSES: Status[] = ["idea", "todo", "wip", "review", "blocked", "done"];
 export const PRIORITIES: Priority[] = ["p1", "p2", "p3"];
 
 export interface AuthStatusResponse {
