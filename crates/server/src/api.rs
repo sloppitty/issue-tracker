@@ -257,6 +257,20 @@ fn valid_slug(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
 }
 
+const MAX_NAME_CHARS: usize = 80;
+
+/// Trims a project display name and rejects blank or overlong ones.
+fn clean_name(name: &str) -> ApiResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(bad_request("name cannot be empty"));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(bad_request(format!("name must be at most {MAX_NAME_CHARS} characters")));
+    }
+    Ok(name.to_string())
+}
+
 async fn create_project(
     State(st): State<AppState>,
     Json(req): Json<CreateProject>,
@@ -264,12 +278,13 @@ async fn create_project(
     if !valid_slug(&req.slug) {
         return Err(bad_request("slug must match [a-z0-9-_]+"));
     }
+    let name = req.name.as_deref().map(clean_name).transpose()?;
     sqlx::query(
         "INSERT INTO projects (slug, name, repo, host, version, next_version, focus, summary)
          VALUES ($1, $2, $3, $4, COALESCE($5, 'v0.1.0'), COALESCE($6, 'v0.2.0'), $7, $8)",
     )
     .bind(&req.slug)
-    .bind(req.name.unwrap_or_else(|| req.slug.clone()))
+    .bind(name.unwrap_or_else(|| req.slug.clone()))
     .bind(req.repo.as_deref().map(normalize_repo_url).unwrap_or_default())
     .bind(req.host.unwrap_or_default())
     .bind(&req.version)
@@ -292,6 +307,7 @@ async fn update_project(
     Path(slug): Path<String>,
     Json(req): Json<UpdateProject>,
 ) -> ApiResult<Json<ProjectDto>> {
+    let name = req.name.as_deref().map(clean_name).transpose()?;
     let (old_version, old_next): (String, String) =
         sqlx::query_as("SELECT version, next_version FROM projects WHERE slug = $1")
             .bind(&slug)
@@ -308,7 +324,7 @@ async fn update_project(
          WHERE slug = $1",
     )
     .bind(&slug)
-    .bind(req.name)
+    .bind(name)
     .bind(req.repo.as_deref().map(normalize_repo_url))
     .bind(req.host)
     .bind(&req.version)
@@ -674,7 +690,7 @@ async fn draft(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_slug;
+    use super::{clean_name, valid_slug, MAX_NAME_CHARS};
 
     #[test]
     fn validates_slugs() {
@@ -682,5 +698,14 @@ mod tests {
         assert!(!valid_slug(""));
         assert!(!valid_slug("My-Proj"));
         assert!(!valid_slug("a/b"));
+    }
+
+    #[test]
+    fn cleans_project_names() {
+        assert_eq!(clean_name("  Issue Tracker \n").ok().as_deref(), Some("Issue Tracker"));
+        assert!(clean_name("").is_err());
+        assert!(clean_name(" \t ").is_err());
+        assert!(clean_name(&"é".repeat(MAX_NAME_CHARS)).is_ok());
+        assert!(clean_name(&"x".repeat(MAX_NAME_CHARS + 1)).is_err());
     }
 }

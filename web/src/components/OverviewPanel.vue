@@ -5,6 +5,7 @@ import type { ItemDto, Priority, ProjectDto } from "../types";
 import ProgressBar from "./ProgressBar.vue";
 import ProjectStatus from "./ProjectStatus.vue";
 import RepoLink from "./RepoLink.vue";
+import TypeChip from "./TypeChip.vue";
 
 const props = defineProps<{ projects: ProjectDto[]; stamp: number }>();
 const emit = defineEmits<{ open: [slug: string, itemId?: number]; "new-project": [] }>();
@@ -138,7 +139,8 @@ const sorted = computed(() => {
                 <span class="tm">
                   <span class="tt">{{ i.title }}</span>
                   <span class="ts mono">
-                    {{ nameOf.get(i.project_slug) }} · #{{ i.id }} · {{ i.status === "blocked" ? "blocked" : "bug" }}
+                    <TypeChip :type="i.item_type" />
+                    {{ nameOf.get(i.project_slug) }} · #{{ i.id }}<template v-if="i.status === 'blocked'"> · blocked</template>
                   </span>
                 </span>
                 <span class="tr mono">
@@ -164,7 +166,7 @@ const sorted = computed(() => {
               <span class="dot" :class="i.status"></span>
               <span class="tm">
                 <span class="tt">{{ i.title }}</span>
-                <span class="ts mono">{{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
+                <span class="ts mono"><TypeChip :type="i.item_type" /> {{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
               </span>
               <span class="tr mono">
                 <span v-if="i.agent" class="ag" :class="{ 'c-copper': i.status === 'wip' }">{{ i.agent }}</span>
@@ -252,6 +254,7 @@ li + li { border-top: 1px solid var(--line); }
 .tm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tt { font-weight: 500; font-size: 14.5px; line-height: 1.4; }
 .ts { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts > .chip { margin-right: 4px; }
 .tr { display: flex; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 3px; }
 .tr .ag { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 .pri-p1 { color: var(--red); font-weight: 600; }

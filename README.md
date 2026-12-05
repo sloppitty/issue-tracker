@@ -110,6 +110,7 @@ Run `trk help` or `trk <command> --help` for every flag. The project is inferred
 | `trk rm <id>` | Delete an item |
 | `trk focus ["<text>"]` | Show, set, or `--clear` the pinned directive printed first in `brief` |
 | `trk version <ver> [--next <ver>]` | Update the project's current and next version (next defaults to +1 minor) |
+| `trk rename "<name>"` | Change the project's display name; the slug stays the same |
 | `trk draft ["<text>"] [--save]` | Turn raw notes (arg or stdin) into proposed items |
 
 ## AGENTS.md snippet
@@ -123,5 +124,6 @@ Drop this into the global agent instructions on each server:
 - File bugs you find out of scope with `trk add bug "..." --parent <feature_id>`.
 - Finished but not merged to main yet: `trk set <id> review "<PR or branch>"`.
 - Only once the change is on main, run `trk done <id> "<short note>"` summarizing what changed.
-- Park uncommitted suggestions with `--status idea` (only once the user agrees); promote with `trk set <id> todo`.
+- Status follows how committed the outcome is, not whether you are busy on it. Suggestions, explorations, redesigns and prototypes are `--status idea` even while you produce them (log progress with `trk note`); use `todo` or `wip` only for a change the user has decided to ship. Promote with `trk set <id> todo`.
+- Add future work only once the user agrees to track it.
 ```

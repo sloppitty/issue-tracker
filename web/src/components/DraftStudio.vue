@@ -100,7 +100,7 @@ function discard() {
 
     <template v-if="proposals.length">
       <div class="prop-h">{{ proposals.length }} proposed for {{ projectName }}</div>
-      <div v-for="(p, idx) in proposals" :key="idx" class="prop">
+      <div v-for="(p, idx) in proposals" :key="idx" class="prop" :class="`type-${p.item_type}`">
         <input v-model="p.title" type="text" placeholder="Title" aria-label="Title" />
         <div v-if="p.body" class="prop-body">{{ p.body }}</div>
         <div class="row prop-row">
@@ -133,7 +133,7 @@ textarea { display: block; border-radius: 12px; padding: 12px; }
 .split { margin-top: 10px; }
 .warn { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .prop-h { margin-top: 20px; font-size: 13px; font-weight: 600; }
-.prop { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; --field: var(--bg); }
+.prop { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; --field: var(--bg); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 70%, transparent); }
 .prop-body { font-size: 12.5px; color: var(--muted); margin-top: 6px; white-space: pre-wrap; }
 .prop-row { margin-top: 8px; }
 .prop-row select { width: auto; padding: 4px 6px; font-size: 12px; }
