@@ -21,6 +21,7 @@
   --red: #ea6a5b;
   /* Item types. Kept clear of the status hues (copper, sage); bug shares red on purpose. */
   --type-goal: #c3a6ec;
+  --type-idea: #e6c86e;
   --type-feature: #86afe6;
   --type-task: #cbbda8;
   --type-bug: var(--red);
@@ -110,7 +111,6 @@ input[type="checkbox"] { accent-color: var(--cream); }
 
 /* Status glyph: the one place an item's state is drawn. */
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px solid var(--faint); }
-.dot.idea { opacity: 0.55; }
 .dot.bug { border-color: var(--red); }
 .dot.wip { background: var(--copper); border-color: var(--copper); box-shadow: 0 0 0 3px var(--copper-dim); }
 .dot.review { border-color: var(--copper); }
@@ -119,6 +119,7 @@ input[type="checkbox"] { accent-color: var(--cream); }
 
 /* Item type colour, read by TypeChip and the card accent as --tc. */
 .type-goal { --tc: var(--type-goal); }
+.type-idea { --tc: var(--type-idea); }
 .type-feature { --tc: var(--type-feature); }
 .type-task { --tc: var(--type-task); }
 .type-bug { --tc: var(--type-bug); }

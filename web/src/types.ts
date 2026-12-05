@@ -1,11 +1,11 @@
-export type ItemType = "goal" | "feature" | "task" | "bug";
+export type ItemType = "goal" | "idea" | "feature" | "task" | "bug";
 /** `review` = finished but not merged to main yet. */
-export type Status = "idea" | "todo" | "wip" | "review" | "blocked" | "done";
+export type Status = "todo" | "wip" | "review" | "blocked" | "done";
 export type Priority = "p1" | "p2" | "p3";
 export type Relation = "blocks" | "relates_to";
 
-export const ITEM_TYPES: ItemType[] = ["task", "feature", "bug", "goal"];
-export const STATUSES: Status[] = ["idea", "todo", "wip", "review", "blocked", "done"];
+export const ITEM_TYPES: ItemType[] = ["task", "feature", "bug", "idea", "goal"];
+export const STATUSES: Status[] = ["todo", "wip", "review", "blocked", "done"];
 export const PRIORITIES: Priority[] = ["p1", "p2", "p3"];
 
 export interface AuthStatusResponse {
@@ -46,6 +46,8 @@ export interface EventDto {
   id: number;
   item_id: number;
   actor: string;
+  machine: string;
+  model: string;
   body: string;
   created_at: string;
 }
@@ -60,10 +62,18 @@ export interface ItemDto {
   title: string;
   body: string;
   agent: string;
+  machine: string;
+  model: string;
   created_at: string;
   updated_at: string;
   links: ItemLinkDto[];
   events: EventDto[];
+}
+
+export function workerLabel(machine: string, model: string, fallback: string): string {
+  const who = model || fallback;
+  if (who && machine) return `${who} @ ${machine}`;
+  return who || machine;
 }
 
 export interface BriefResponse {
@@ -116,6 +126,8 @@ export interface NewItem {
   title: string;
   body?: string;
   agent?: string;
+  machine?: string;
+  model?: string;
   links?: ItemLinkDto[];
 }
 
@@ -128,5 +140,7 @@ export interface ItemPatch {
   title?: string;
   body?: string;
   agent?: string;
+  machine?: string;
+  model?: string;
   note?: string;
 }

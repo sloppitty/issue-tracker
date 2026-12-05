@@ -42,6 +42,12 @@ struct Global {
     /// Actor name recorded on changes
     #[arg(long, env = "TRACKER_AGENT", default_value = "agent", global = true)]
     agent: String,
+    /// Machine name recorded on changes (default: local hostname)
+    #[arg(long, env = "TRACKER_MACHINE", global = true)]
+    machine: Option<String>,
+    /// Model name recorded on changes (required when --agent is not human)
+    #[arg(long, env = "TRACKER_MODEL", global = true)]
+    model: Option<String>,
     /// Print raw JSON instead of compact text
     #[arg(long, global = true)]
     json: bool,
@@ -66,10 +72,10 @@ enum Cmd {
     Show { id: i64 },
     /// Create an item
     Add {
-        /// goal | feature | task | bug
+        /// goal | idea | feature | task | bug
         item_type: String,
         title: String,
-        /// idea | todo | wip | review | blocked | done (default: todo)
+        /// todo | wip | review | blocked | done (default: todo)
         #[arg(long)]
         status: Option<String>,
         #[arg(long)]
@@ -84,7 +90,7 @@ enum Cmd {
     /// Update an item's status (and optionally other fields)
     Set {
         id: i64,
-        /// idea (not committed to) | todo | wip | review (finished, not on main yet) | blocked | done
+        /// todo | wip | review (finished, not on main yet) | blocked | done
         status: String,
         note: Option<String>,
         #[arg(long)]
@@ -95,6 +101,16 @@ enum Cmd {
         parent: Option<i64>,
         #[arg(long)]
         clear_parent: bool,
+    },
+    /// Promote an idea to a follow-up feature and mark the idea done
+    Promote {
+        id: i64,
+        /// Optional title for the new feature (defaults to the idea's title)
+        title: Option<String>,
+        #[arg(long)]
+        pri: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
     },
     /// Mark an item done (only once the change is on main; use `set <id> review` before that)
     Done { id: i64, note: Option<String> },
@@ -183,8 +199,28 @@ impl Ctx {
             .ok_or_else(|| project::unmatched_error(&git).into())
     }
 
+    fn worker(&self) -> Result<(String, String)> {
+        let machine = self
+            .g
+            .machine
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(project::hostname)
+            .ok_or("machine is required; pass --machine or export TRACKER_MACHINE")?;
+        let model = self.g.model.as_deref().map(str::trim).unwrap_or("");
+        if self.g.agent != "human" && model.is_empty() {
+            return Err("model is required for agents; pass --model or export TRACKER_MODEL".into());
+        }
+        Ok((machine, model.to_string()))
+    }
+
     fn patch_item(&self, id: i64, mut req: UpdateItem) -> Result<ItemDto> {
+        let (machine, model) = self.worker()?;
         req.agent = Some(self.g.agent.clone());
+        req.machine = Some(machine);
+        req.model = Some(model);
         self.call(Method::PATCH, &format!("/items/{id}"), Some(&req), &[])
     }
 
@@ -264,6 +300,7 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Add { item_type, title, status, pri, parent, blocks, body } => {
+            let (machine, model) = ctx.worker()?;
             let slug = ctx.slug()?;
             let req = CreateItem {
                 item_type,
@@ -273,6 +310,8 @@ fn run(cli: Cli) -> Result<()> {
                 title,
                 body,
                 agent: Some(ctx.g.agent.clone()),
+                machine: Some(machine),
+                model: Some(model),
                 links: blocks.map(|to_id| ItemLinkDto { to_id, relation: "blocks".into() }).into_iter().collect(),
             };
             let item: ItemDto = ctx.call(Method::POST, &format!("/projects/{slug}/items"), Some(&req), &[])?;
@@ -291,12 +330,31 @@ fn run(cli: Cli) -> Result<()> {
             let item = ctx.patch_item(id, req)?;
             ctx.ok(format!("ok #{} {}", item.id, item.status));
         }
+        Cmd::Promote { id, title, pri, body } => {
+            let (machine, model) = ctx.worker()?;
+            let req = PromoteItem {
+                title,
+                body,
+                priority: pri,
+                agent: Some(ctx.g.agent.clone()),
+                machine: Some(machine),
+                model: Some(model),
+            };
+            let item: ItemDto = ctx.call(Method::POST, &format!("/items/{id}/promote"), Some(&req), &[])?;
+            ctx.ok(format!("ok #{} (promoted from #{id})", item.id));
+        }
         Cmd::Done { id, note } => {
             let item = ctx.patch_item(id, UpdateItem { status: Some("done".into()), note, ..Default::default() })?;
             ctx.ok(format!("ok #{} {}", item.id, item.status));
         }
         Cmd::Note { id, text } => {
-            let req = CreateEvent { body: text, actor: Some(ctx.g.agent.clone()) };
+            let (machine, model) = ctx.worker()?;
+            let req = CreateEvent {
+                body: text,
+                actor: Some(ctx.g.agent.clone()),
+                machine: Some(machine),
+                model: Some(model),
+            };
             let _: EventDto = ctx.call(Method::POST, &format!("/items/{id}/events"), Some(&req), &[])?;
             ctx.ok(format!("ok #{id} note"));
         }
@@ -354,6 +412,7 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
             if save {
+                let (machine, model) = ctx.worker()?;
                 for p in resp.proposals {
                     let req = CreateItem {
                         item_type: p.item_type,
@@ -363,6 +422,8 @@ fn run(cli: Cli) -> Result<()> {
                         title: p.title,
                         body: Some(p.body),
                         agent: Some(ctx.g.agent.clone()),
+                        machine: Some(machine.clone()),
+                        model: Some(model.clone()),
                         links: vec![],
                     };
                     let item: ItemDto = ctx.call(Method::POST, &format!("/projects/{slug}/items"), Some(&req), &[])?;
@@ -411,12 +472,40 @@ mod tests {
 
     #[test]
     fn parses_globals_anywhere() {
-        let c = parse(&["ls", "--url", "http://h/", "-p", "demo", "--json", "--all", "--agent", "claude"]);
+        let c = parse(&[
+            "ls", "--url", "http://h/", "-p", "demo", "--json", "--all", "--agent", "claude", "--machine", "devbox",
+            "--model", "claude-opus-4",
+        ]);
         assert_eq!(c.g.url.as_deref(), Some("http://h/"));
         assert_eq!(c.g.project.as_deref(), Some("demo"));
         assert_eq!(c.g.agent, "claude");
+        assert_eq!(c.g.machine.as_deref(), Some("devbox"));
+        assert_eq!(c.g.model.as_deref(), Some("claude-opus-4"));
         assert!(c.g.json);
         assert_eq!(c.cmd, Cmd::Ls { status: None, item_type: None, all: true, query: None });
+    }
+
+    #[test]
+    fn worker_requires_model_and_machine() {
+        let mk = |agent: &str, machine: Option<&str>, model: Option<&str>| Ctx {
+            g: Global {
+                url: None,
+                token: None,
+                project: None,
+                agent: agent.into(),
+                machine: machine.map(Into::into),
+                model: model.map(Into::into),
+                json: false,
+            },
+            client: Client::new("http://localhost", None),
+        };
+        assert_eq!(
+            mk("agent", Some(" devbox "), Some(" gemini-4 ")).worker().unwrap(),
+            ("devbox".into(), "gemini-4".into())
+        );
+        assert_eq!(mk("human", Some("laptop"), None).worker().unwrap(), ("laptop".into(), String::new()));
+        assert!(mk("agent", Some("devbox"), None).worker().is_err());
+        assert!(mk("agent", Some("devbox"), Some("  ")).worker().is_err());
     }
 
     #[test]
@@ -462,6 +551,11 @@ mod tests {
         );
         assert!(Cli::try_parse_from(["trk", "set", "4", "wip", "--parent", "2", "--clear-parent"]).is_err());
         assert_eq!(parse(&["done", "4"]).cmd, Cmd::Done { id: 4, note: None });
+        assert_eq!(
+            parse(&["promote", "9", "Ship it", "--pri", "p1", "--body", "spec"]).cmd,
+            Cmd::Promote { id: 9, title: Some("Ship it".into()), pri: Some("p1".into()), body: Some("spec".into()) }
+        );
+        assert_eq!(parse(&["promote", "9"]).cmd, Cmd::Promote { id: 9, title: None, pri: None, body: None });
     }
 
     #[test]

@@ -53,6 +53,7 @@ async function approve() {
         title: p.title.trim(),
         body: p.body,
         agent: aiUsed.value ? "local-ai" : "human",
+        model: aiUsed.value ? "local-ai" : undefined,
       });
       proposals.value.splice(proposals.value.indexOf(p), 1);
       saved++;

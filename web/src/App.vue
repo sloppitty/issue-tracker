@@ -401,10 +401,12 @@ function progress(id: number) {
     for (const c of children.value.get(pid) ?? []) {
       if (seen.has(c.id)) continue;
       seen.add(c.id);
-      total++;
-      if (c.status === "done") done++;
-      else if (c.status === "wip" || c.status === "review") wip++;
-      else if (c.status === "blocked") blocked++;
+      if (c.item_type !== "goal" && c.item_type !== "idea") {
+        total++;
+        if (c.status === "done") done++;
+        else if (c.status === "wip" || c.status === "review") wip++;
+        else if (c.status === "blocked") blocked++;
+      }
       walk(c.id);
     }
   };
@@ -413,15 +415,18 @@ function progress(id: number) {
 }
 
 const goals = computed(() => items.value.filter((i) => i.item_type === "goal").map((g) => ({ g, ...progress(g.id) })));
-const parentCandidates = computed(() => items.value.filter((i) => i.item_type === "goal" || i.item_type === "feature"));
+const parentCandidates = computed(() =>
+  items.value.filter((i) => i.item_type === "goal" || i.item_type === "feature" || i.item_type === "idea"),
+);
 
 // ---------- filters + sections ----------
-type Filter = "all" | "bugs" | "wip" | "missing" | "goals" | "done";
+type Filter = "all" | "bugs" | "wip" | "missing" | "ideas" | "goals" | "done";
 const FILTERS: [Filter, string][] = [
   ["all", "All"],
   ["bugs", "Bugs"],
   ["wip", "Active"],
   ["missing", "Next"],
+  ["ideas", "Ideas"],
   ["goals", "Goals"],
   ["done", "Done"],
 ];
@@ -433,7 +438,8 @@ const PRI_LABEL: Record<Priority, string> = { p1: "High", p2: "Normal", p3: "Low
 function matches(i: ItemDto, f: Filter) {
   if (f === "bugs") return i.item_type === "bug" && i.status !== "done";
   if (f === "wip") return i.status === "wip" || i.status === "review" || i.status === "blocked";
-  if (f === "missing") return i.status === "todo" || i.status === "idea";
+  if (f === "missing") return i.status === "todo" && i.item_type !== "idea";
+  if (f === "ideas") return i.item_type === "idea";
   if (f === "goals") return i.item_type === "goal";
   if (f === "done") return i.status === "done";
   return true;
@@ -457,13 +463,14 @@ const sections = computed(() => {
   const v = visible.value;
   if (filter.value === "goals") return [{ title: "Goals", list: v }];
   const rest = v.filter((i) => i.item_type !== "goal");
-  const waiting = (i: ItemDto) => i.status === "todo" || i.status === "idea";
+  const waiting = (i: ItemDto) => i.status === "todo";
   return [
     { title: "Blocked", list: rest.filter((i) => i.status === "blocked") },
     { title: "In progress", list: rest.filter((i) => i.status === "wip") },
     { title: "In review", list: rest.filter((i) => i.status === "review") },
     { title: "Bugs", list: rest.filter((i) => i.item_type === "bug" && waiting(i)) },
-    { title: "Up next", list: rest.filter((i) => i.item_type !== "bug" && waiting(i)) },
+    { title: "Up next", list: rest.filter((i) => i.item_type !== "bug" && i.item_type !== "idea" && waiting(i)) },
+    { title: "Ideas", list: rest.filter((i) => i.item_type === "idea" && waiting(i)) },
     { title: "Done", list: rest.filter((i) => i.status === "done") },
   ].filter((s) => s.list.length);
 });

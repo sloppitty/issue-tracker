@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/projects/{slug}/draft", post(draft))
         .route("/brief", get(brief_lookup))
         .route("/items/{id}", get(get_item).patch(update_item).delete(delete_item))
+        .route("/items/{id}/promote", post(promote_item))
         .route("/items/{id}/events", post(create_event))
         .route("/items/{id}/links", post(create_link))
         .route("/items/{id}/links/{to_id}/{relation}", delete(delete_link))
@@ -92,6 +93,8 @@ struct ItemRow {
     title: String,
     body: String,
     agent: String,
+    machine: String,
+    model: String,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -101,13 +104,23 @@ struct EventRow {
     id: i64,
     item_id: i64,
     actor: String,
+    machine: String,
+    model: String,
     body: String,
     created_at: DateTime<Utc>,
 }
 
 impl From<EventRow> for EventDto {
     fn from(r: EventRow) -> Self {
-        EventDto { id: r.id, item_id: r.item_id, actor: r.actor, body: r.body, created_at: r.created_at }
+        EventDto {
+            id: r.id,
+            item_id: r.item_id,
+            actor: r.actor,
+            machine: r.machine,
+            model: r.model,
+            body: r.body,
+            created_at: r.created_at,
+        }
     }
 }
 
@@ -123,6 +136,8 @@ impl From<ItemRow> for ItemDto {
             title: r.title,
             body: r.body,
             agent: r.agent,
+            machine: r.machine,
+            model: r.model,
             created_at: r.created_at,
             updated_at: r.updated_at,
             links: vec![],
@@ -152,7 +167,8 @@ fn project_dto(r: ProjectRow, items: &[ItemDto]) -> ProjectDto {
 
 const PROJECT_COLS: &str =
     "slug, name, repo, host, version, next_version, focus, summary, created_at, updated_at";
-const ITEM_COLS: &str = "id, project_slug, item_type, status, priority, parent_id, title, body, agent, created_at, updated_at";
+const ITEM_COLS: &str =
+    "id, project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model, created_at, updated_at";
 
 #[derive(Deserialize, Default)]
 struct ItemFilter {
@@ -190,7 +206,7 @@ async fn attach_details(db: &PgPool, items: &mut [ItemDto]) -> sqlx::Result<()> 
     .fetch_all(db)
     .await?;
     let events: Vec<EventRow> = sqlx::query_as(
-        "SELECT id, item_id, actor, body, created_at FROM events WHERE item_id = ANY($1) ORDER BY id",
+        "SELECT id, item_id, actor, machine, model, body, created_at FROM events WHERE item_id = ANY($1) ORDER BY id",
     )
     .bind(&ids)
     .fetch_all(db)
@@ -406,6 +422,18 @@ async fn brief_lookup(State(st): State<AppState>, Query(q): Query<BriefQuery>) -
 
 // ---------- items ----------
 
+fn require_worker(actor: &str, machine: Option<&str>, model: Option<&str>) -> ApiResult<(String, String)> {
+    let machine = machine
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad_request("machine is required"))?;
+    let model = model.map(str::trim).unwrap_or("");
+    if actor != "human" && model.is_empty() {
+        return Err(bad_request("model is required for non-human actors"));
+    }
+    Ok((machine.to_string(), model.to_string()))
+}
+
 async fn list_items(
     State(st): State<AppState>,
     Path(slug): Path<String>,
@@ -425,10 +453,11 @@ async fn create_item(
         return Err(bad_request("title is required"));
     }
     let agent = req.agent.unwrap_or_else(|| "human".into());
+    let (machine, model) = require_worker(&agent, req.machine.as_deref(), req.model.as_deref())?;
     let mut tx = st.db.begin().await?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO items (project_slug, item_type, status, priority, parent_id, title, body, agent)
-         VALUES ($1, $2, COALESCE($3, 'todo'), COALESCE($4, 'p2'), $5, $6, $7, $8) RETURNING id",
+        "INSERT INTO items (project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model)
+         VALUES ($1, $2, COALESCE($3, 'todo'), COALESCE($4, 'p2'), $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(&slug)
     .bind(&req.item_type)
@@ -438,6 +467,8 @@ async fn create_item(
     .bind(req.title.trim())
     .bind(req.body.unwrap_or_default())
     .bind(&agent)
+    .bind(&machine)
+    .bind(&model)
     .fetch_one(&mut *tx)
     .await?;
     for l in &req.links {
@@ -448,9 +479,11 @@ async fn create_item(
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)")
+    sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
         .bind(&agent)
+        .bind(&machine)
+        .bind(&model)
         .bind(format!("created {}", req.item_type))
         .execute(&mut *tx)
         .await?;
@@ -474,6 +507,8 @@ async fn update_item(
     if req.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
         return Err(bad_request("title cannot be empty"));
     }
+    let actor = req.agent.as_deref().unwrap_or("human");
+    let (machine, model) = require_worker(actor, req.machine.as_deref(), req.model.as_deref())?;
     let mut tx = st.db.begin().await?;
     let (old_status, slug): (String, String) =
         sqlx::query_as("SELECT status, project_slug FROM items WHERE id = $1 FOR UPDATE")
@@ -484,8 +519,8 @@ async fn update_item(
         "UPDATE items SET item_type = COALESCE($2, item_type), status = COALESCE($3, status),
            priority = COALESCE($4, priority),
            parent_id = CASE WHEN $5 THEN NULL ELSE COALESCE($6, parent_id) END,
-           title = COALESCE($7, title), body = COALESCE($8, body), agent = COALESCE($9, agent),
-           updated_at = now()
+           title = COALESCE($7, title), body = COALESCE($8, body), agent = $9,
+           machine = $10, model = $11, updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -496,11 +531,12 @@ async fn update_item(
     .bind(req.parent_id)
     .bind(req.title.as_deref().map(str::trim))
     .bind(req.body)
-    .bind(&req.agent)
+    .bind(actor)
+    .bind(&machine)
+    .bind(&model)
     .execute(&mut *tx)
     .await?;
 
-    let actor = req.agent.as_deref().unwrap_or("human");
     let new_status = req.status.filter(|s| *s != old_status);
     let mut events = Vec::new();
     if let Some(s) = &new_status {
@@ -510,9 +546,11 @@ async fn update_item(
         events.push(n);
     }
     for body in events {
-        sqlx::query("INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
             .bind(id)
             .bind(actor)
+            .bind(&machine)
+            .bind(&model)
             .bind(body)
             .execute(&mut *tx)
             .await?;
@@ -524,6 +562,96 @@ async fn update_item(
         schedule_refresh(&st, &slug).await;
     }
     Ok(Json(load_item(&st.db, id).await?))
+}
+
+async fn promote_item(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    body: Option<Json<PromoteItem>>,
+) -> ApiResult<(StatusCode, Json<ItemDto>)> {
+    let req = body.map(|Json(r)| r).unwrap_or_default();
+    if req.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return Err(bad_request("title cannot be empty"));
+    }
+    let actor = req.agent.unwrap_or_else(|| "human".into());
+    let (machine, model) = require_worker(&actor, req.machine.as_deref(), req.model.as_deref())?;
+    let mut tx = st.db.begin().await?;
+    let (slug, item_type, old_status, old_priority, old_title, old_body): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = sqlx::query_as(
+        "SELECT project_slug, item_type, status, priority, title, body FROM items WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if item_type != "idea" {
+        return Err(bad_request("only ideas can be promoted"));
+    }
+
+    let title = req.title.as_deref().map(str::trim).unwrap_or(&old_title);
+    let body = req.body.as_deref().unwrap_or(&old_body);
+    let priority = req.priority.as_deref().unwrap_or(&old_priority);
+
+    let new_id: i64 = sqlx::query_scalar(
+        "INSERT INTO items (project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model)
+         VALUES ($1, 'feature', 'todo', $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+    )
+    .bind(&slug)
+    .bind(priority)
+    .bind(id)
+    .bind(title)
+    .bind(body)
+    .bind(&actor)
+    .bind(&machine)
+    .bind(&model)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
+        .bind(new_id)
+        .bind(&actor)
+        .bind(&machine)
+        .bind(&model)
+        .bind(format!("created feature (promoted from #{id})"))
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("UPDATE items SET status = 'done', agent = $2, machine = $3, model = $4, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(&actor)
+        .bind(&machine)
+        .bind(&model)
+        .execute(&mut *tx)
+        .await?;
+
+    if old_status != "done" {
+        sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&actor)
+            .bind(&machine)
+            .bind(&model)
+            .bind(format!("status {old_status} -> done"))
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
+        .bind(id)
+        .bind(&actor)
+        .bind(&machine)
+        .bind(&model)
+        .bind(format!("promoted to feature #{new_id}"))
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    st.notify(&slug);
+    Ok((StatusCode::CREATED, Json(load_item(&st.db, new_id).await?)))
 }
 
 async fn delete_item(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
@@ -543,13 +671,17 @@ async fn create_event(
     if req.body.trim().is_empty() {
         return Err(bad_request("body is required"));
     }
+    let actor = req.actor.as_deref().unwrap_or("human");
+    let (machine, model) = require_worker(actor, req.machine.as_deref(), req.model.as_deref())?;
     let slug = item_project(&st.db, id).await?;
     let row: EventRow = sqlx::query_as(
-        "INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)
-         RETURNING id, item_id, actor, body, created_at",
+        "INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, item_id, actor, machine, model, body, created_at",
     )
     .bind(id)
-    .bind(req.actor.as_deref().unwrap_or("human"))
+    .bind(actor)
+    .bind(&machine)
+    .bind(&model)
     .bind(req.body.trim())
     .fetch_one(&st.db)
     .await
@@ -660,11 +792,11 @@ async fn draft(
     let (project, items) = load_project(&st.db, &slug).await?;
     let parents: Vec<&ItemDto> = items
         .iter()
-        .filter(|i| matches!(i.item_type.as_str(), "goal" | "feature") && i.status != "done")
+        .filter(|i| matches!(i.item_type.as_str(), "goal" | "feature" | "idea") && i.status != "done")
         .collect();
     let parent_ids: Vec<i64> = parents.iter().map(|i| i.id).collect();
 
-    let mut prompt = format!("Project: {} ({})\nExisting goals/features:\n", project.name, project.slug);
+    let mut prompt = format!("Project: {} ({})\nExisting goals/features/ideas:\n", project.name, project.slug);
     for p in &parents {
         prompt.push_str(&format!("#{} [{}] {}\n", p.id, p.item_type, p.title));
     }
@@ -690,7 +822,7 @@ async fn draft(
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_name, valid_slug, MAX_NAME_CHARS};
+    use super::{clean_name, require_worker, valid_slug, MAX_NAME_CHARS};
 
     #[test]
     fn validates_slugs() {
@@ -707,5 +839,20 @@ mod tests {
         assert!(clean_name(" \t ").is_err());
         assert!(clean_name(&"é".repeat(MAX_NAME_CHARS)).is_ok());
         assert!(clean_name(&"x".repeat(MAX_NAME_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn requires_machine_and_model() {
+        assert_eq!(
+            require_worker("agent", Some(" vps-1 "), Some(" claude-opus-4 ")).ok(),
+            Some(("vps-1".into(), "claude-opus-4".into()))
+        );
+        assert_eq!(require_worker("human", Some("web"), None).ok(), Some(("web".into(), String::new())));
+        assert_eq!(require_worker("human", Some("web"), Some("  ")).ok(), Some(("web".into(), String::new())));
+        assert!(require_worker("human", None, None).is_err());
+        assert!(require_worker("agent", None, Some("claude")).is_err());
+        assert!(require_worker("agent", Some("  "), Some("claude")).is_err());
+        assert!(require_worker("agent", Some("vps-1"), None).is_err());
+        assert!(require_worker("agent", Some("vps-1"), Some("")).is_err());
     }
 }

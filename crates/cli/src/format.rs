@@ -17,7 +17,14 @@ pub fn item_line(i: &ItemDto) -> String {
 
 pub fn item_detail(i: &ItemDto) -> String {
     let mut s = format!("#{} [{} {} {}] {}\n", i.id, i.status, i.priority, i.item_type, i.title);
-    let _ = writeln!(s, "proj: {} agent: {}", i.project_slug, i.agent);
+    let _ = write!(s, "proj: {} agent: {}", i.project_slug, i.agent);
+    if !i.machine.is_empty() {
+        let _ = write!(s, " machine: {}", i.machine);
+    }
+    if !i.model.is_empty() {
+        let _ = write!(s, " model: {}", i.model);
+    }
+    s.push('\n');
     if let Some(p) = i.parent_id {
         let _ = writeln!(s, "parent: #{p}");
     }
@@ -34,7 +41,13 @@ pub fn item_detail(i: &ItemDto) -> String {
     if !i.events.is_empty() {
         s.push_str("events:\n");
         for e in &i.events {
-            let _ = writeln!(s, "  {} {}: {}", e.created_at.format("%Y-%m-%d %H:%M"), e.actor, e.body);
+            let who = match (e.model.as_str(), e.machine.as_str()) {
+                ("", "") => e.actor.clone(),
+                (m, "") => format!("{} ({m})", e.actor),
+                ("", h) => format!("{} (@{h})", e.actor),
+                (m, h) => format!("{} ({m}@{h})", e.actor),
+            };
+            let _ = writeln!(s, "  {} {who}: {}", e.created_at.format("%Y-%m-%d %H:%M"), e.body);
         }
     }
     s
@@ -99,20 +112,31 @@ pub(crate) mod tests {
     fn formats_item_detail() {
         let mut i = item(5, "todo");
         i.parent_id = Some(2);
+        i.machine = "vps-1".into();
+        i.model = "claude-opus-4".into();
         i.body = "line one\nline two\n".into();
         i.links = vec![
             shared::ItemLinkDto { to_id: 9, relation: "blocks".into() },
             shared::ItemLinkDto { to_id: 10, relation: "relates".into() },
         ];
-        i.events = vec![serde_json::from_value(json!({
-            "id": 1, "item_id": 5, "actor": "bot", "body": "created task",
-            "created_at": "2026-11-13T10:05:00Z"
-        }))
-        .unwrap()];
+        i.events = vec![
+            serde_json::from_value(json!({
+                "id": 1, "item_id": 5, "actor": "bot", "machine": "vps-1", "model": "claude-opus-4",
+                "body": "created task", "created_at": "2026-11-13T10:05:00Z"
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": 2, "item_id": 5, "actor": "bot", "body": "legacy note",
+                "created_at": "2026-11-13T10:06:00Z"
+            }))
+            .unwrap(),
+        ];
         assert_eq!(
             item_detail(&i),
-            "#5 [todo p2 task] item 5\nproj: demo agent: bot\nparent: #2\nlinks: blocks #9, relates #10\n\
-             body:\n  line one\n  line two\nevents:\n  2026-11-13 10:05 bot: created task\n"
+            "#5 [todo p2 task] item 5\nproj: demo agent: bot machine: vps-1 model: claude-opus-4\n\
+             parent: #2\nlinks: blocks #9, relates #10\n\
+             body:\n  line one\n  line two\nevents:\n  2026-11-13 10:05 bot (claude-opus-4@vps-1): created task\n\
+             \x20 2026-11-13 10:06 bot: legacy note\n"
         );
     }
 
