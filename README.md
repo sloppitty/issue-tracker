@@ -2,7 +2,7 @@
 
 A small issue tracker built for coding agents. One Rust (Axum) server backed by Postgres, a Vue 3 dashboard for humans, and `trk`, a CLI that agents on remote machines use to read a project brief and update items.
 
-Items are goals, features, tasks or bugs. Status is `idea`, `todo`, `wip`, `blocked` or `done`, and priority runs `p1` to `p3`. `trk brief` prints a compact, token-cheap summary of a project so an agent can pick up where the last one stopped.
+Items are goals, features, tasks or bugs. Status is `idea` (not committed to yet), `todo`, `wip`, `review` (finished but not merged to main yet), `blocked` or `done`, and priority runs `p1` to `p3`. `trk brief` prints a compact, token-cheap summary of a project so an agent can pick up where the last one stopped.
 
 ## Quick start (Docker Compose)
 
@@ -98,18 +98,18 @@ Run `trk help` or `trk <command> --help` for every flag. The project is inferred
 | --- | --- |
 | `trk init <slug>` | Register the current repo as a project |
 | `trk projects` | List projects |
-| `trk brief` | Print the agent brief: focus, blocked, in progress, open bugs, next up |
+| `trk brief` | Print the agent brief: focus, blocked, in progress, in review, open bugs, next up |
 | `trk ls` | List open items (`--all`, `--status`, `--type`, `-q`) |
 | `trk show <id>` | Show one item with its notes and links |
 | `trk add <type> "<title>"` | Create a goal, feature, task or bug (`--pri`, `--parent`, `--blocks`, `--body`) |
 | `trk set <id> <status> [note]` | Update status and optional note (`--pri`, `--parent`, `--title`) |
-| `trk done <id> [note]` | Mark an item done with an optional note |
+| `trk done <id> [note]` | Mark an item done with an optional note (once it's on `main`) |
 | `trk note <id> "<text>"` | Append a note to an item's history |
 | `trk link <from> <to> [relation]` | Link two items (`blocks` by default, or `relates_to`) |
 | `trk unlink <from> <to> [relation]` | Remove a link between two items |
 | `trk rm <id>` | Delete an item |
 | `trk focus ["<text>"]` | Show, set, or `--clear` the pinned directive printed first in `brief` |
-| `trk version <ver> [--next <ver>]` | Update the project's current and next version |
+| `trk version <ver> [--next <ver>]` | Update the project's current and next version (next defaults to +1 minor) |
 | `trk draft ["<text>"] [--save]` | Turn raw notes (arg or stdin) into proposed items |
 
 ## AGENTS.md snippet
@@ -121,5 +121,7 @@ Drop this into the global agent instructions on each server:
 - Before coding, run `trk set <id> wip` on the item you take, or `trk add task "..."` if none fits.
 - Log decisions and dead ends with `trk note <id> "..."` as you go.
 - File bugs you find out of scope with `trk add bug "..." --parent <feature_id>`.
-- When finished, run `trk done <id> "<short note>"` summarizing what changed.
+- Finished but not merged to main yet: `trk set <id> review "<PR or branch>"`.
+- Only once the change is on main, run `trk done <id> "<short note>"` summarizing what changed.
+- Park uncommitted suggestions with `--status idea` (only once the user agrees); promote with `trk set <id> todo`.
 ```

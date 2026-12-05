@@ -66,8 +66,10 @@ enum Cmd {
     Show { id: i64 },
     /// Create an item
     Add {
+        /// goal | feature | task | bug
         item_type: String,
         title: String,
+        /// idea | todo | wip | review | blocked | done (default: todo)
         #[arg(long)]
         status: Option<String>,
         #[arg(long)]
@@ -82,6 +84,7 @@ enum Cmd {
     /// Update an item's status (and optionally other fields)
     Set {
         id: i64,
+        /// idea (not committed to) | todo | wip | review (finished, not on main yet) | blocked | done
         status: String,
         note: Option<String>,
         #[arg(long)]
@@ -93,7 +96,7 @@ enum Cmd {
         #[arg(long)]
         clear_parent: bool,
     },
-    /// Mark an item done
+    /// Mark an item done (only once the change is on main; use `set <id> review` before that)
     Done { id: i64, note: Option<String> },
     /// Add a note event to an item
     Note { id: i64, text: String },

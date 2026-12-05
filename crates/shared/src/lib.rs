@@ -241,7 +241,8 @@ pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
         s.total += 1;
         match it.status.as_str() {
             "done" => s.done += 1,
-            "wip" => s.wip += 1,
+            // Awaiting merge is still in-flight work.
+            "wip" | "review" => s.wip += 1,
             "blocked" => s.blocked += 1,
             _ => {}
         }
@@ -286,6 +287,8 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
 
     section("blocked", with_status("blocked"));
     section("wip", with_status("wip"));
+    // Finished but not on main yet: `trk done` these once merged.
+    section("review", with_status("review"));
     // Blocked/wip bugs are already listed above.
     section(
         "bugs",
@@ -397,6 +400,7 @@ mod tests {
             item(5, "task", "todo", "p1", None),
             item(6, "task", "done", "p1", None),
             item(7, "goal", "todo", "p1", None),
+            item(8, "feature", "review", "p2", None),
         ];
         let brief = format_brief(&project("ship auth"), &items);
         assert_eq!(
@@ -405,6 +409,7 @@ mod tests {
              focus: ship auth\n\
              blocked:\n  #3 [p2 task] item 3\n\
              wip:\n  #1 [p1 goal] item 1\n\
+             review:\n  #8 [p2 feature] item 8\n\
              bugs:\n  #4 [p1] item 4 -> #2\n\
              next:\n  #5 [p1 task] item 5\n  #2 [p3 feature] item 2\n"
         );
@@ -430,9 +435,10 @@ mod tests {
             item(3, "task", "wip", "p2", None),
             item(4, "bug", "blocked", "p1", None),
             item(5, "bug", "done", "p1", None),
+            item(6, "feature", "review", "p2", None),
         ];
         let s = project_stats(&items);
-        assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (4, 2, 1, 1, 1, 50));
+        assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (5, 2, 2, 1, 1, 40));
     }
 
     #[test]

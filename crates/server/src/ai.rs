@@ -99,7 +99,7 @@ pub fn parse_draft_json(reply: &str, valid_parents: &[i64]) -> Option<Vec<DraftP
             let title = v["title"].as_str()?.trim();
             (!title.is_empty()).then(|| DraftProposal {
                 item_type: pick(&v["item_type"], &["goal", "feature", "task", "bug"], "task"),
-                status: pick(&v["status"], &["idea", "todo", "wip", "blocked", "done"], "todo"),
+                status: pick(&v["status"], &["idea", "todo", "wip", "review", "blocked", "done"], "todo"),
                 priority: pick(&v["priority"], &["p1", "p2", "p3"], "p2"),
                 parent_id: v["parent_id"].as_i64().filter(|id| valid_parents.contains(id)),
                 title: title.to_string(),

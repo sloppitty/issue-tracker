@@ -9,17 +9,21 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
 3. Load full context only when needed via `trk show <id>` or `trk ls`. Avoid dumping JSON unless scripting (`--json`).
 4. Record important decisions, blockers, or dead ends with `trk note <id> "<one-line note>"`. If an item cannot proceed, mark it `trk set <id> blocked "<reason>"`.
 5. Log out-of-scope bugs instead of fixing them silently: `trk add bug "<title>" --parent <id> --blocks <id>`.
-6. When done, close the item with a short summary of what changed: `trk done <id> "<what changed>"`.
-7. Update releases with `trk version <ver> --next <next_ver>` only after a release actually ships.
+6. When the work is finished but not yet on `main` (open PR, unmerged branch), mark it `trk set <id> review "<PR url or branch>"`. Never `trk done` an item whose change hasn't landed on `main`.
+7. Once the change is on `main`, close the item with a short summary of what changed: `trk done <id> "<what changed>"`. When `trk brief` lists `review:` items, check whether they've merged and close them.
+8. Park suggestions nobody has committed to with `--status idea`, and only after the user agrees to them. Promote an idea with `trk set <id> todo`.
+9. Update releases with `trk version <ver>` only after a release actually ships. `--next` defaults to +1 minor, so pass it only for a different target.
+
+Statuses: `idea` (not committed to) → `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point.
 
 Quick command reference:
 
-- `trk brief`: compact project snapshot with focus, summary, blocked, wip, open bugs, and next up
+- `trk brief`: compact project snapshot with focus, summary, blocked, wip, review, open bugs, and next up
 - `trk ls [--all] [--status <st>] [--type <ty>] [-q <text>]`: list items, hiding `done` by default
 - `trk show <id>`: item body, links, and event log
 - `trk add <goal|feature|task|bug> "<title>" [--status <st>] [--pri p1|p2|p3] [--parent <id>] [--blocks <id>] [--body "<text>"]`
-- `trk set <id> <idea|todo|wip|blocked|done> [note] [--pri <p>] [--parent <id>]`
-- `trk done <id> [note]`
+- `trk set <id> <idea|todo|wip|review|blocked|done> [note] [--pri <p>] [--parent <id>]`
+- `trk done <id> [note]`: only once the change is on `main`
 - `trk note <id> "<text>"`
 - `trk link <from> <to> [blocks|relates_to]` / `trk unlink <from> <to> [relation]`
 - `trk focus ["<text>" | --clear]`
