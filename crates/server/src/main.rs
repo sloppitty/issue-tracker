@@ -1,11 +1,15 @@
 mod ai;
 mod api;
 mod auth;
+mod live;
 
 use axum::{http::StatusCode, middleware, routing::get, Router};
 use sqlx::postgres::PgPoolOptions;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
-use tokio::{sync::Mutex, task::JoinHandle};
+use tokio::{
+    sync::{broadcast, watch, Mutex},
+    task::JoinHandle,
+};
 use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
@@ -15,6 +19,17 @@ pub struct AppState {
     pub ai: Arc<ai::AiClient>,
     /// Pending debounced summary refreshes, keyed by project slug.
     pub refreshes: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
+    /// Slug of every project that just changed, fanned out to dashboard SSE streams.
+    pub changes: broadcast::Sender<Arc<str>>,
+    /// Signalled on shutdown so open SSE streams end.
+    pub shutdown: watch::Receiver<()>,
+}
+
+impl AppState {
+    /// Tells connected dashboards that `slug` changed. A no-op when nobody is listening.
+    pub fn notify(&self, slug: &str) {
+        let _ = self.changes.send(slug.into());
+    }
 }
 
 fn env(key: &str) -> Option<String> {
@@ -32,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
 
+    let (shutdown_tx, shutdown) = watch::channel(());
     let state = AppState {
         db,
         token: env("TRACKER_TOKEN").map(Into::into),
@@ -41,12 +57,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             env("AI_API_KEY"),
         )),
         refreshes: Arc::default(),
+        changes: broadcast::channel(64).0,
+        shutdown,
     };
 
     let public = Router::new()
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "ok": true })) }))
         .merge(auth::routes());
-    let protected = api::routes().route_layer(middleware::from_fn_with_state(
+    let protected = api::routes().merge(live::routes()).route_layer(middleware::from_fn_with_state(
         state.clone(),
         auth::require_auth,
     ));
@@ -64,8 +82,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     eprintln!("tracker listening on {bind}");
     axum::serve(listener, app.with_state(state))
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
+            let _ = shutdown_tx.send(());
         })
         .await?;
     Ok(())

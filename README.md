@@ -16,6 +16,8 @@ This pulls the published image `skorcius/issue-tracker` from Docker Hub. Set `TR
 
 The dashboard and API are at `http://127.0.0.1:8080` (`/api/health` returns `{"ok":true}`). Migrations run on startup.
 
+The dashboard updates live: the server pushes a change event over SSE (`GET /api/events`) on every write, so edits made through `trk`, by agents or in another tab show up without a reload.
+
 The port binds to `127.0.0.1` by default so a reverse proxy (Caddy, nginx, Tailscale Serve) can sit in front. Set `BIND_HOST=0.0.0.0` in `.env` to expose it directly.
 
 ### Configuration
