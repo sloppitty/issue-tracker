@@ -4,7 +4,7 @@ import { computed } from "vue";
 /** Segmented bar: done (sage) · wip (copper) · blocked (red) · remaining (track). */
 const props = withDefaults(
   defineProps<{ total: number; done: number; wip?: number; blocked?: number; height?: number }>(),
-  { wip: 0, blocked: 0, height: 6 },
+  { wip: 0, blocked: 0, height: 4 },
 );
 
 const seg = computed(() => {
@@ -26,7 +26,7 @@ const tip = computed(
 </template>
 
 <style scoped>
-.pbar { display: flex; width: 100%; background: var(--track); border-radius: 99px; overflow: hidden; gap: 1px; }
+.pbar { display: flex; width: 100%; background: var(--line); border-radius: 99px; overflow: hidden; gap: 2px; }
 .s { height: 100%; transition: width 0.35s ease; }
 .done { background: var(--sage); }
 .wip { background: var(--copper); }

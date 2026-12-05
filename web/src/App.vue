@@ -376,7 +376,7 @@ function progress(id: number) {
       seen.add(c.id);
       total++;
       if (c.status === "done") done++;
-      else if (c.status === "wip") wip++;
+      else if (c.status === "wip" || c.status === "review") wip++;
       else if (c.status === "blocked") blocked++;
       walk(c.id);
     }
@@ -393,8 +393,8 @@ type Filter = "all" | "bugs" | "wip" | "missing" | "goals" | "done";
 const FILTERS: [Filter, string][] = [
   ["all", "All"],
   ["bugs", "Bugs"],
-  ["wip", "WIP / Blocked"],
-  ["missing", "Missing"],
+  ["wip", "Active"],
+  ["missing", "Next"],
   ["goals", "Goals"],
   ["done", "Done"],
 ];
@@ -405,7 +405,7 @@ const PRI_LABEL: Record<Priority, string> = { p1: "High", p2: "Normal", p3: "Low
 
 function matches(i: ItemDto, f: Filter) {
   if (f === "bugs") return i.item_type === "bug" && i.status !== "done";
-  if (f === "wip") return i.status === "wip" || i.status === "blocked";
+  if (f === "wip") return i.status === "wip" || i.status === "review" || i.status === "blocked";
   if (f === "missing") return i.status === "todo" || i.status === "idea";
   if (f === "goals") return i.item_type === "goal";
   if (f === "done") return i.status === "done";
@@ -425,23 +425,19 @@ const visible = computed(() => {
     .sort((a, b) => PRI_RANK[a.priority] - PRI_RANK[b.priority] || a.id - b.id);
 });
 
+/** Ordered by how soon each needs a human: stuck work first, shipped work last. Every item lands in exactly one. */
 const sections = computed(() => {
   const v = visible.value;
-  if (filter.value === "goals") return [{ title: "Roadmap Goals", tone: "goal", list: v }];
-  const notGoal = (i: ItemDto) => i.item_type !== "goal";
+  if (filter.value === "goals") return [{ title: "Goals", list: v }];
+  const rest = v.filter((i) => i.item_type !== "goal");
+  const waiting = (i: ItemDto) => i.status === "todo" || i.status === "idea";
   return [
-    { title: "Bugs to Tackle", tone: "red", list: v.filter((i) => i.item_type === "bug" && i.status !== "done") },
-    {
-      title: "In Progress & Blocked",
-      tone: "copper",
-      list: v.filter((i) => (i.status === "wip" || i.status === "blocked") && i.item_type !== "bug" && notGoal(i)),
-    },
-    {
-      title: "Missing & Future Roadmap",
-      tone: "muted",
-      list: v.filter((i) => (i.status === "todo" || i.status === "idea") && i.item_type !== "bug" && notGoal(i)),
-    },
-    { title: "Shipped / Done", tone: "sage", list: v.filter((i) => i.status === "done" && notGoal(i)) },
+    { title: "Blocked", list: rest.filter((i) => i.status === "blocked") },
+    { title: "In progress", list: rest.filter((i) => i.status === "wip") },
+    { title: "In review", list: rest.filter((i) => i.status === "review") },
+    { title: "Bugs", list: rest.filter((i) => i.item_type === "bug" && waiting(i)) },
+    { title: "Up next", list: rest.filter((i) => i.item_type !== "bug" && waiting(i)) },
+    { title: "Done", list: rest.filter((i) => i.status === "done") },
   ].filter((s) => s.list.length);
 });
 
@@ -487,6 +483,14 @@ async function createItem() {
 }
 
 // ---------- brief ----------
+/** Split each line into its `key:` and the rest so the template can set the keys apart. */
+const briefLines = computed(() =>
+  (brief.value?.text ?? "").split("\n").map((line) => {
+    const m = /^([a-z_ ]+:)(.*)$/.exec(line);
+    return m ? { k: m[1], v: m[2] } : { k: "", v: line };
+  }),
+);
+
 async function copyBrief() {
   if (!brief.value) return;
   try {
@@ -502,10 +506,10 @@ async function copyBrief() {
   <div v-if="booting && !projects.length" class="center-screen muted">Connecting to tracker…</div>
 
   <div v-else-if="bootError" class="center-screen">
-    <div class="offline-card">
-      <div class="sec-h" style="color: var(--red)">Backend unreachable</div>
-      <p class="mono">{{ bootError }}</p>
-      <p class="muted">Start the tracker server on <span class="mono">127.0.0.1:8080</span>, then retry.</p>
+    <div class="offline">
+      <h1>Can't reach the tracker</h1>
+      <p class="mono c-red">{{ bootError }}</p>
+      <p class="muted">Start the server on <span class="mono">127.0.0.1:8080</span>, then retry.</p>
       <button class="btn btn-primary" @click="boot">Retry</button>
     </div>
   </div>
@@ -536,219 +540,217 @@ async function copyBrief() {
       />
     </main>
 
-    <!-- ===== Center ===== -->
+    <!-- ===== Project ===== -->
     <main v-else-if="active" class="col mid">
-      <nav class="crumbs">
-        <button class="crumb-link" @click="showOverview">← Overview</button>
-        <span class="muted">/</span>
-        <span class="crumb-cur">{{ active.name || active.slug }}</span>
-      </nav>
-
-      <div class="hero">
-        <div class="hero-top">
-          <div class="hero-id">
-            <h1>
-              <span class="h-name">{{ active.name || active.slug }}</span>
-              <span class="ver-edit" title="Edit shipped and target version (Enter to save)">
-                <input
-                  class="v-cur"
-                  v-live-value="active.version"
-                  placeholder="v0.1.0"
-                  aria-label="Current version"
-                  @change="patchVersion('version', $event)"
-                  @keydown.enter="($event.target as HTMLInputElement).blur()"
-                />
-                <span class="muted">→</span>
-                <input
-                  class="v-nxt"
-                  v-live-value="active.next_version"
-                  placeholder="next"
-                  aria-label="Next version"
-                  @change="patchVersion('next_version', $event)"
-                  @keydown.enter="($event.target as HTMLInputElement).blur()"
-                />
-              </span>
-            </h1>
-            <div class="hero-meta">
-              <RepoLink :repo="active.repo" />
-              <span class="meta-chip mono">host · {{ active.host || "—" }}</span>
-              <span class="meta-chip mono" :title="active.updated_at">updated {{ ago(active.updated_at) }}</span>
-            </div>
-          </div>
-          <div class="row">
-            <button class="btn btn-xs" :disabled="refreshingSummary" @click="refreshSummary">
-              {{ refreshingSummary ? "Summarizing…" : "↻ Refresh AI Summary" }}
+      <div class="page">
+        <nav class="crumbs">
+          <span>
+            <button class="link-btn" @click="showOverview">Overview</button>
+            <span class="sep">/</span>
+            <span class="cur">{{ active.name || active.slug }}</span>
+          </span>
+          <span class="acts">
+            <button class="link-btn" :disabled="refreshingSummary" @click="refreshSummary">
+              {{ refreshingSummary ? "Summarizing…" : "Refresh summary" }}
             </button>
-            <button class="btn btn-xs btn-danger" :class="{ armed: armedProjDelete }" @click="deleteProject">
-              {{ armedProjDelete ? "Confirm Delete Project?" : "Delete Project" }}
+            <button class="link-btn danger" :class="{ armed: armedProjDelete }" @click="deleteProject">
+              {{ armedProjDelete ? "Click again to delete" : "Delete project" }}
             </button>
-          </div>
-        </div>
+          </span>
+        </nav>
 
-        <div class="hero-stats">
-          <div class="hs-bar">
-            <ProgressBar
-              :total="active.stats.total"
-              :done="active.stats.done"
-              :wip="active.stats.wip"
-              :blocked="active.stats.blocked"
-              :height="7"
+        <h1 class="title">
+          <span>{{ active.name || active.slug }}</span>
+          <span class="ver" title="Shipped and target version. Edit, then Enter to save.">
+            <input
+              v-live-value="active.version"
+              placeholder="v0.1.0"
+              aria-label="Current version"
+              @change="patchVersion('version', $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
-          </div>
-          <div class="hs-nums mono">
-            <span class="hs c-sage"><b>{{ active.stats.pct }}%</b> done</span>
-            <span class="hs">{{ active.stats.done }}/{{ active.stats.total }}</span>
-            <span class="hs" :class="{ 'c-copper': active.stats.wip }"><b>{{ active.stats.wip }}</b> wip</span>
-            <span class="hs" :class="{ 'c-red': active.stats.blocked }"><b>{{ active.stats.blocked }}</b> blocked</span>
-            <span class="hs" :class="active.stats.open_bugs ? 'c-red' : 'c-sage'"><b>{{ active.stats.open_bugs }}</b> bug{{ active.stats.open_bugs === 1 ? "" : "s" }}</span>
-          </div>
+            <span>→</span>
+            <input
+              v-live-value="active.next_version"
+              placeholder="next"
+              aria-label="Next version"
+              @change="patchVersion('next_version', $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
+            />
+          </span>
+        </h1>
+        <div class="meta mono">
+          <RepoLink :repo="active.repo" />
+          <span v-if="active.host">{{ active.host }}</span>
+          <span :title="active.updated_at">updated {{ ago(active.updated_at) }}</span>
         </div>
 
-        <div class="summary" :class="{ 'summary-empty': !active.summary }">
-          <span class="sum-k">AI Summary</span>
-          {{ active.summary || "No summary yet. Hit Refresh AI Summary." }}
-        </div>
-
-        <div class="focus-bar" :class="{ pinned: focusDraft }">
-          <span class="focus-label">◆ Agent Focus</span>
+        <div class="focus" :class="{ unset: !focusDraft }">
+          <div class="focus-k">
+            <label for="focus-input">Focus</label>
+            <span class="focus-r">
+              <span v-if="focusState">{{ focusState === "saving" ? "saving…" : "saved" }}</span>
+              <span v-else>agents read this first</span>
+              <button v-if="focusDraft" class="link-btn" @click="clearFocus">Clear</button>
+            </span>
+          </div>
           <input
+            id="focus-input"
             v-model="focusDraft"
             type="text"
-            placeholder="Pin a directive for agents (printed first in trk brief)…"
+            placeholder="Pin one directive for the agents…"
             @input="onFocusInput"
             @keydown.enter="saveFocus()"
             @blur="saveFocus()"
           />
-          <span v-if="focusState" class="mono focus-state" :class="focusState">
-            {{ focusState === "saving" ? "saving…" : "✓ saved" }}
+        </div>
+
+        <div class="stats">
+          <ProgressBar
+            :total="active.stats.total"
+            :done="active.stats.done"
+            :wip="active.stats.wip"
+            :blocked="active.stats.blocked"
+            :height="6"
+          />
+          <span class="stats-t">
+            <b>{{ active.stats.pct }}%</b>
+            <span>{{ active.stats.done }} of {{ active.stats.total }} done</span>
+            <span v-if="active.stats.wip" class="c-copper">{{ active.stats.wip }} in flight</span>
+            <span v-if="active.stats.blocked" class="c-red">{{ active.stats.blocked }} blocked</span>
+            <span v-if="active.stats.open_bugs">{{ active.stats.open_bugs }} bug{{ active.stats.open_bugs === 1 ? "" : "s" }}</span>
           </span>
-          <button v-if="focusDraft" class="btn btn-xs" @click="clearFocus">Clear</button>
         </div>
-      </div>
 
-      <div v-if="goals.length && filter !== 'goals'" class="goals-wrap">
-        <div class="sec-h bucket-h">Roadmap Goals</div>
-        <div class="goals-strip">
-          <button
-            v-for="{ g, done, total, wip, blocked, pct } in goals"
-            :key="g.id"
-            class="goal-chip"
-            :class="{ complete: total && done === total }"
-            title="Show in Goals view"
-            @click="openProject(active.slug, g.id)"
-          >
-            <div class="goal-top">
-              <strong><span class="mono muted">#{{ g.id }}</span> {{ g.title }}</strong>
-              <span class="mono goal-pct">{{ pct }}%</span>
-            </div>
-            <ProgressBar :total="total" :done="done" :wip="wip" :blocked="blocked" :height="5" />
-            <div class="goal-foot mono muted">
-              <span>{{ g.status }}</span>
-              <span>{{ total ? `${done}/${total} children done` : "no children yet" }}</span>
-            </div>
-          </button>
-        </div>
-      </div>
+        <p class="sum" :class="{ none: !active.summary }">
+          {{ active.summary || "No summary yet. Refresh summary writes one from the open items." }}
+        </p>
 
-      <div class="toolbar">
-        <div class="pills" role="tablist">
-          <button
-            v-for="[k, label] in FILTERS"
-            :key="k"
-            class="pill"
-            role="tab"
-            :class="{ active: filter === k }"
-            @click="filter = k"
-          >
-            {{ label }}<span class="pill-n mono">{{ filterCounts[k] }}</span>
-          </button>
-        </div>
-        <div class="row">
+        <section v-if="goals.length && filter !== 'goals'" class="goals">
+          <h2 class="sec-h">Goals <span class="n">{{ goals.length }}</span></h2>
+          <div class="goal-grid">
+            <button
+              v-for="{ g, done, total, wip, blocked, pct } in goals"
+              :key="g.id"
+              class="goal"
+              :class="{ complete: total && done === total }"
+              title="Show in Goals view"
+              @click="openProject(active.slug, g.id)"
+            >
+              <span class="goal-top">
+                <span class="goal-t">{{ g.title }}</span>
+                <span class="goal-pct mono">{{ pct }}%</span>
+              </span>
+              <ProgressBar :total="total" :done="done" :wip="wip" :blocked="blocked" />
+              <span class="goal-foot mono">
+                #{{ g.id }} · {{ g.status }} · {{ total ? `${done} of ${total} done` : "no children yet" }}
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <div class="toolbar">
+          <div class="filters" role="tablist">
+            <button
+              v-for="[k, label] in FILTERS"
+              :key="k"
+              class="f"
+              role="tab"
+              :aria-selected="filter === k"
+              :class="{ on: filter === k }"
+              @click="filter = k"
+            >
+              {{ label }}<span class="f-n mono">{{ filterCounts[k] }}</span>
+            </button>
+          </div>
           <div class="search-wrap">
-            <input v-model="search" type="text" class="search" placeholder="Filter items…" aria-label="Filter items" />
-            <button v-if="search" class="search-x" title="Clear" @click="search = ''">×</button>
+            <input v-model="search" type="text" class="search" placeholder="Filter items" aria-label="Filter items" />
+            <button v-if="search" class="search-x" title="Clear" aria-label="Clear filter" @click="search = ''">×</button>
           </div>
           <button class="btn btn-primary" @click="composerOpen = !composerOpen">
-            {{ composerOpen ? "Close" : "+ Add Item" }}
+            {{ composerOpen ? "Close" : "Add item" }}
           </button>
         </div>
-      </div>
 
-      <form v-if="composerOpen" class="composer" @submit.prevent="createItem">
-        <div class="composer-h">Add Item to {{ active.name || active.slug }}</div>
-        <div class="form-grid">
-          <label class="fld"><span>Type</span>
-            <select v-model="draft.item_type">
-              <option v-for="t in ITEM_TYPES" :key="t" :value="t">{{ t === "goal" ? "goal (roadmap)" : t }}</option>
-            </select>
-          </label>
-          <label class="fld"><span>Status</span>
-            <select v-model="draft.status">
-              <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-            </select>
-          </label>
-          <label class="fld"><span>Priority</span>
-            <select v-model="draft.priority">
-              <option v-for="p in PRIORITIES" :key="p" :value="p">
-                {{ p.toUpperCase() }} ({{ PRI_LABEL[p] }})
-              </option>
-            </select>
-          </label>
-          <label class="fld"><span>Parent</span>
-            <select v-model="draft.parent_id">
-              <option :value="null">No parent / link</option>
-              <option v-for="c in parentCandidates" :key="c.id" :value="c.id">
-                #{{ c.id }} [{{ c.item_type }}] {{ c.title.slice(0, 32) }}
-              </option>
-            </select>
-          </label>
-        </div>
-        <div class="stack">
-          <input v-model="draft.title" type="text" placeholder="Short clear title…" autofocus />
-          <textarea v-model="draft.body" class="body-in" placeholder="Optional details or acceptance note for the agent…"></textarea>
-        </div>
-        <div class="composer-foot">
-          <label class="muted chk">
-            <input v-model="draft.blocks" type="checkbox" :disabled="draft.parent_id == null" />
-            Mark as blocking the selected parent
-          </label>
-          <div class="row">
-            <button type="button" class="btn" @click="composerOpen = false">Cancel</button>
-            <button class="btn btn-primary" :disabled="savingItem">{{ savingItem ? "Saving…" : "Save Item" }}</button>
+        <form v-if="composerOpen" class="composer" @submit.prevent="createItem">
+          <h2 class="sec-h">New item</h2>
+          <div class="stack">
+            <input v-model="draft.title" type="text" placeholder="Short, clear title" aria-label="Title" autofocus />
+            <textarea
+              v-model="draft.body"
+              class="body-in"
+              placeholder="Optional details, or what done looks like"
+              aria-label="Details"
+            ></textarea>
           </div>
-        </div>
-      </form>
+          <div class="form-grid">
+            <label class="fld"><span>Type</span>
+              <select v-model="draft.item_type">
+                <option v-for="t in ITEM_TYPES" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </label>
+            <label class="fld"><span>Status</span>
+              <select v-model="draft.status">
+                <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </label>
+            <label class="fld"><span>Priority</span>
+              <select v-model="draft.priority">
+                <option v-for="p in PRIORITIES" :key="p" :value="p">
+                  {{ p.toUpperCase() }} ({{ PRI_LABEL[p] }})
+                </option>
+              </select>
+            </label>
+            <label class="fld"><span>Parent</span>
+              <select v-model="draft.parent_id">
+                <option :value="null">None</option>
+                <option v-for="c in parentCandidates" :key="c.id" :value="c.id">
+                  #{{ c.id }} [{{ c.item_type }}] {{ c.title.slice(0, 32) }}
+                </option>
+              </select>
+            </label>
+          </div>
+          <div class="composer-foot">
+            <label class="chk">
+              <input v-model="draft.blocks" type="checkbox" :disabled="draft.parent_id == null" />
+              Blocks the selected parent
+            </label>
+            <div class="row">
+              <button type="button" class="btn" @click="composerOpen = false">Cancel</button>
+              <button class="btn btn-primary" :disabled="savingItem">{{ savingItem ? "Saving…" : "Save item" }}</button>
+            </div>
+          </div>
+        </form>
 
-      <div v-if="loadingItems" class="skeletons">
-        <div v-for="n in 4" :key="n" class="skel"></div>
-      </div>
-      <template v-else>
-        <section v-for="s in sections" :key="s.title" class="bucket">
-          <div class="bucket-h">
-            <span class="b-dot" :class="`tone-${s.tone}`"></span>
-            <span class="sec-h">{{ s.title }}</span>
-            <span class="b-count mono">{{ s.list.length }}</span>
+        <div v-if="loadingItems" class="group skeletons">
+          <div v-for="n in 4" :key="n" class="skel"></div>
+        </div>
+        <template v-else>
+          <section v-for="s in sections" :key="s.title" class="bucket">
+            <h2 class="sec-h">{{ s.title }} <span class="n">{{ s.list.length }}</span></h2>
+            <div class="group">
+              <ItemCard
+                v-for="i in s.list"
+                :key="i.id"
+                :item="i"
+                :by-id="byId"
+                :project-items="items"
+                :highlight="i.id === highlightId"
+                @changed="refresh"
+              />
+            </div>
+          </section>
+          <div v-if="!items.length" class="empty-state">
+            <strong>No items yet.</strong>
+            <span class="muted">Add one above, or paste rough notes into the box on the right.</span>
           </div>
-          <ItemCard
-            v-for="i in s.list"
-            :key="i.id"
-            :item="i"
-            :by-id="byId"
-            :project-items="items"
-            :highlight="i.id === highlightId"
-            @changed="refresh"
-          />
-        </section>
-        <div v-if="!items.length" class="empty-state">
-          <strong>No items yet.</strong>
-          <span class="muted">Use <b>+ Add Item</b>, or paste rough notes into the Local AI Draft Box on the right.</span>
-        </div>
-        <div v-else-if="!sections.length" class="empty-state">
-          <strong>Nothing matches.</strong>
-          <span class="muted">Try another filter or clear the search.</span>
-          <button class="btn btn-xs" @click="(filter = 'all'), (search = '')">Reset filters</button>
-        </div>
-      </template>
+          <div v-else-if="!sections.length" class="empty-state">
+            <strong>Nothing matches.</strong>
+            <span class="muted">Try another filter or clear the search.</span>
+            <button class="btn btn-xs" @click="(filter = 'all'), (search = '')">Reset filters</button>
+          </div>
+        </template>
+      </div>
     </main>
 
     <!-- ===== Right ===== -->
@@ -760,29 +762,19 @@ async function copyBrief() {
         @changed="refresh"
       />
 
-      <div class="box">
-        <div class="sec-row tight">
-          <span class="sec-h">Live Agent Brief <span class="mono muted">trk brief</span></span>
-          <button class="btn btn-xs" :disabled="!brief" @click="copyBrief">Copy brief</button>
-        </div>
+      <section>
+        <h3 class="sec-h spread">
+          What agents read
+          <span class="aside">trk brief · <button class="link-btn copy" :disabled="!brief" @click="copyBrief">Copy</button></span>
+        </h3>
         <template v-if="brief">
-          <div class="token-compare">
-            <div class="tc-box good">
-              <div class="tc-label">trk brief</div>
-              <div class="tc-num" style="color: var(--sage)">~{{ brief.approx_tokens }}<small> tok</small></div>
-            </div>
-            <div class="tc-box bad">
-              <div class="tc-label">Typical JSON API</div>
-              <div class="tc-num" style="color: var(--red)">~{{ brief.typical_json_tokens }}<small> tok</small></div>
-            </div>
+          <pre class="brief"><template v-for="(l, n) in briefLines" :key="n"><b v-if="l.k">{{ l.k }}</b>{{ l.v }}{{ "\n" }}</template></pre>
+          <div v-if="brief.approx_tokens" class="tok mono">
+            ~{{ brief.approx_tokens }} tokens · {{ (brief.typical_json_tokens / brief.approx_tokens).toFixed(1) }}× smaller than the JSON
           </div>
-          <div v-if="brief.approx_tokens" class="mono muted ratio">
-            <b class="c-sage">{{ (brief.typical_json_tokens / brief.approx_tokens).toFixed(1) }}×</b> fewer tokens · updates live as you steer
-          </div>
-          <pre class="brief">{{ brief.text }}</pre>
         </template>
         <div v-else class="skel skel-brief"></div>
-      </div>
+      </section>
     </aside>
   </div>
 
@@ -791,145 +783,110 @@ async function copyBrief() {
 
 <style scoped>
 .center-screen { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
-.offline-card {
-  width: 380px; max-width: 100%; background: var(--panel); border: 1px solid rgba(248, 113, 113, 0.4); border-radius: 12px;
-  padding: 20px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; font-size: 12.5px;
-}
-.c-sage { color: var(--sage); }
-.c-red { color: var(--red); }
-.c-copper { color: var(--copper); }
+.offline { width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; font-size: 13px; }
+.offline h1 { font: 700 30px/1.1 var(--display); letter-spacing: -0.025em; }
+.offline .btn { margin-top: 6px; }
 
-/* Breadcrumb */
-.crumbs { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 10px; }
-.crumb-link { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 0; font-size: 12px; }
-.crumb-link:hover { color: var(--copper); }
-.crumb-cur { color: var(--text); font-weight: 600; }
+.page { max-width: 1040px; }
 
-/* Hero */
-.hero {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px;
-  box-shadow: var(--shadow-sm);
-}
-.hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.hero-id { min-width: 0; }
-.hero h1 { font-size: 22px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.hero-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-.meta-chip { font-size: 11px; color: var(--muted); padding: 1px 7px; border: 1px solid var(--line); border-radius: 99px; }
-.ver-edit {
-  display: inline-flex; align-items: center; gap: 5px; background: var(--bg); border: 1px solid var(--line);
-  padding: 3px 8px; border-radius: 7px; font-size: 12px; font-weight: 400;
-}
-.ver-edit:hover { border-color: var(--line-hi); }
-.ver-edit input { width: 70px; padding: 1px 4px; border: none; background: transparent; font-family: var(--mono); font-size: 12px; outline: none; }
-.ver-edit input:focus { background: var(--card); border-radius: 4px; }
-.ver-edit input.v-cur { color: var(--sage); font-weight: 700; }
-.ver-edit input.v-nxt { color: var(--blue); }
+/* Breadcrumb + project actions */
+.crumbs { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; font-size: 13px; color: var(--faint); }
+.crumbs .link-btn { color: var(--faint); }
+.sep { margin: 0 6px; }
+.cur { color: var(--muted); }
+.acts { display: flex; gap: 16px; }
 
-.hero-stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
-.hs-bar { flex: 1 1 220px; }
-.hs-nums { display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
-.hs b { font-weight: 700; }
-
-.summary { color: #d6d0c7; line-height: 1.55; font-size: 13px; white-space: pre-wrap; }
-.summary-empty { color: var(--muted); font-style: italic; }
-.sum-k {
-  display: inline-block; font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--muted); border: 1px solid var(--line-hi); border-radius: 4px; padding: 0 5px; margin-right: 6px; vertical-align: 1px;
+/* Header */
+.title { font: 700 36px/1.05 var(--display); letter-spacing: -0.03em; margin: 16px 0 6px; display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.ver {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-hi); border-radius: 99px; padding: 3px 11px;
+  font: 500 12.5px var(--mono); letter-spacing: 0; color: var(--faint);
 }
+.ver:hover, .ver:focus-within { border-color: var(--muted); }
+.ver input { field-sizing: content; min-width: 4ch; padding: 0; border: none; background: transparent; outline: none; font: inherit; color: var(--muted); }
+.ver input:focus { color: var(--text); }
+@supports not (field-sizing: content) { .ver input { width: 8ch; } }
+.meta { display: flex; flex-wrap: wrap; gap: 0 2px; font-size: 12.5px; color: var(--faint); }
+.meta > * + *::before { content: "·"; margin: 0 8px; }
 
-.focus-bar {
-  margin-top: 14px; background: rgba(224, 142, 69, 0.05); border: 1px dashed rgba(224, 142, 69, 0.4);
-  border-radius: 10px; padding: 9px 11px; display: flex; align-items: center; gap: 8px; transition: 0.15s;
+.focus { margin: 20px 0 18px; background: var(--copper-dim); border: 1px solid transparent; border-radius: 14px; padding: 13px 18px 14px; transition: border-color 0.15s; }
+.focus:focus-within { border-color: rgba(232, 146, 74, 0.4); }
+.focus.unset { background: transparent; border: 1px dashed var(--line-hi); }
+.focus.unset:focus-within { border-color: var(--muted); }
+.focus-k { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--muted); }
+.focus-k label { font-weight: 600; color: var(--copper); }
+.focus.unset .focus-k label { color: var(--muted); }
+.focus-r { display: flex; gap: 12px; align-items: baseline; }
+.focus-r .link-btn { font-size: 12.5px; }
+.focus input {
+  display: block; margin-top: 3px; padding: 0; border: none; border-radius: 0; background: transparent;
+  font: 500 19px/1.3 var(--display); letter-spacing: -0.012em; text-overflow: ellipsis;
 }
-.focus-bar.pinned { background: rgba(224, 142, 69, 0.1); border-style: solid; border-color: rgba(224, 142, 69, 0.55); }
-.focus-bar:focus-within { border-color: var(--copper); box-shadow: 0 0 0 3px rgba(224, 142, 69, 0.12); }
-.focus-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: var(--copper); white-space: nowrap; }
-.focus-bar input { background: transparent; border: none; padding: 2px 4px; font-size: 13.5px; color: #fff; font-weight: 500; }
-.focus-bar input:focus { border: none; }
-.focus-bar input::placeholder { color: rgba(224, 142, 69, 0.55); font-weight: 400; }
-.focus-state { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-.focus-state.saved { color: var(--sage); }
+.focus input::placeholder { color: var(--faint); font-weight: 400; }
+
+.stats { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.stats-t b { color: var(--text); font-weight: 600; }
+.stats-t > * + *::before { content: " · "; color: var(--faint); }
+.sum { color: var(--muted); max-width: 68ch; margin: 14px 0 22px; line-height: 1.55; white-space: pre-wrap; }
+.sum.none { color: var(--faint); }
+@media (max-width: 640px) { .title { font-size: 30px; } .stats { grid-template-columns: minmax(0, 1fr); } }
 
 /* Goals */
-.goals-wrap { margin-bottom: 18px; }
-.goals-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.goal-chip {
-  text-align: left; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 7px;
-  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--purple);
-  border-radius: 10px; padding: 10px 12px; transition: border-color 0.12s;
+.goals { margin-bottom: 22px; }
+.goals .sec-h { margin-bottom: 8px; }
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.goal {
+  display: flex; flex-direction: column; gap: 8px; text-align: left; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+  transition: border-color 0.12s;
 }
-.goal-chip:hover { border-color: var(--line-hi); border-left-color: var(--purple); }
-.goal-chip.complete { border-left-color: var(--sage); }
-.goal-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
-.goal-top strong { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-.goal-pct { color: var(--sage); font-weight: 700; font-size: 12px; }
-.goal-foot { font-size: 10.5px; display: flex; justify-content: space-between; }
+.goal:hover { border-color: var(--line-hi); }
+.goal-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.goal-t { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.goal-pct { font-size: 12px; color: var(--muted); }
+.goal.complete .goal-pct { color: var(--sage); }
+.goal-foot { font-size: 12px; color: var(--faint); }
 
-/* Toolbar + composer */
+/* Toolbar */
 .toolbar {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;
-  position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 5; background: var(--bg); border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0;
 }
-.pills { display: flex; gap: 5px; flex-wrap: wrap; }
-.pill {
-  background: var(--panel); border: 1px solid var(--line); color: var(--muted); padding: 4px 6px 4px 11px;
-  border-radius: 99px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-}
-.pill:hover { color: var(--text); border-color: var(--line-hi); }
-.pill.active { border-color: var(--copper); color: var(--text); background: var(--copper-dim); }
-.pill-n { font-size: 10px; min-width: 18px; text-align: center; padding: 0 4px; border-radius: 99px; background: var(--card); }
-.pill.active .pill-n { background: rgba(224, 142, 69, 0.25); color: var(--copper); }
+.filters { display: flex; gap: 2px; flex-wrap: wrap; margin-right: auto; }
+.f { background: transparent; border: none; padding: 5px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.f:hover { color: var(--text); }
+.f.on { background: var(--card); color: var(--text); }
+.f-n { font-size: 11px; color: var(--faint); margin-left: 5px; }
 .search-wrap { position: relative; }
-.search { width: 190px; padding-right: 24px; }
-.search-x { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; }
-.composer {
-  background: var(--panel); border: 1px solid var(--copper); border-radius: 12px; padding: 14px; margin-bottom: 16px;
-  box-shadow: 0 0 0 3px rgba(224, 142, 69, 0.08), var(--shadow-md);
-}
-.composer-h { font-size: 12px; font-weight: 700; color: var(--copper); margin-bottom: 10px; }
-.fld { display: flex; flex-direction: column; gap: 3px; }
-.fld > span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
-.body-in { min-height: 54px; }
-.composer-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.chk { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.search { width: 170px; padding-right: 26px; }
+.search-x { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px; }
 
-/* Buckets */
-.bucket { margin-bottom: 20px; }
-.bucket-h { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
-.b-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-.tone-red { background: var(--red); }
-.tone-copper { background: var(--copper); }
-.tone-sage { background: var(--sage); }
-.tone-goal { background: var(--purple); }
-.b-count { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; }
+/* Composer */
+.composer { background: var(--panel); border: 1px solid var(--line-hi); border-radius: 14px; padding: 16px; margin-top: 4px; display: flex; flex-direction: column; gap: 12px; --field: var(--bg); }
+.fld { display: flex; flex-direction: column; gap: 4px; }
+.fld > span { font-size: 12.5px; color: var(--muted); }
+.body-in { min-height: 64px; }
+.composer-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.chk { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
 
-.empty-state {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 13px;
-  border: 1px dashed var(--line-hi); border-radius: 12px; padding: 22px;
-}
+/* Lists */
+.bucket .sec-h { margin: 22px 0 8px; }
+.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 22px; border: 1px dashed var(--line-hi); border-radius: 14px; padding: 22px; }
 
-.skeletons { display: flex; flex-direction: column; gap: 8px; }
-.skel {
-  height: 64px; border-radius: 10px; border: 1px solid var(--line);
-  background: linear-gradient(90deg, var(--panel) 0%, var(--card) 50%, var(--panel) 100%) 0 0 / 200% 100%;
-  animation: shimmer 1.2s linear infinite;
-}
-.skel-brief { height: 180px; margin-top: 8px; }
+.skeletons { margin-top: 22px; }
+.skel { height: 62px; background: linear-gradient(90deg, var(--panel) 0%, var(--card) 50%, var(--panel) 100%) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skel + .skel { border-top: 1px solid var(--line); }
+.skel-brief { height: 180px; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
 
 /* Right column */
-.tight { margin-bottom: 4px; }
-.token-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 6px; }
-.tc-box { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; }
-.tc-box.good { border-color: rgba(74, 222, 128, 0.3); }
-.tc-box.bad { border-color: rgba(248, 113, 113, 0.25); }
-.tc-label { font-size: 10.5px; color: var(--muted); }
-.tc-num { font-family: var(--mono); font-size: 18px; font-weight: 700; }
-.tc-num small { font-size: 11px; font-weight: 400; color: var(--muted); }
-.ratio { font-size: 10.5px; margin-bottom: 8px; text-align: center; }
+.copy { font: inherit; }
 pre.brief {
-  background: #0e0d0c; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
-  font-family: var(--mono); font-size: 11.5px; color: #ded7ce; white-space: pre-wrap; word-break: break-word; line-height: 1.5;
+  margin-top: 10px; background: var(--well); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+  font: 12px/1.65 var(--mono); color: #d9d1c6; white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 60vh; overflow: auto;
 }
+pre.brief b { color: var(--copper); font-weight: 500; }
+.tok { font-size: 12px; color: var(--faint); margin-top: 8px; }
 </style>

@@ -104,3 +104,6 @@ export function ago(iso: string): string {
   if (s < 86400 * 30) return `${Math.round(s / 86400)}d ago`;
   return new Date(t).toISOString().slice(0, 10);
 }
+
+/** Compact form of `ago` for dense rows: "3m", "2d". */
+export const age = (iso: string) => ago(iso).replace(/ ago$/, "");

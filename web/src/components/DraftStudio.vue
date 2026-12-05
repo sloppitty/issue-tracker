@@ -78,69 +78,65 @@ function discard() {
 </script>
 
 <template>
-  <div class="box">
-    <div class="sec-row tight">
-      <span class="sec-h copper">Local AI Draft Box</span>
-      <span v-if="aiUsed === true" class="badge ok">Local AI</span>
-      <span v-else-if="aiUsed === false" class="badge warn" :title="warning ?? ''">Heuristic fallback</span>
-      <span v-else class="mono muted hint">OpenAI-compat · 0 paid tok</span>
-    </div>
-    <div class="muted intro">
-      Dump rough thoughts, bug reports, or multi-line notes. The local model splits them into editable proposals before
-      saving.
-    </div>
+  <section>
+    <h3 class="sec-h spread">
+      Rough notes
+      <span class="aside" :title="warning ?? ''">
+        {{ aiUsed === false ? "fallback parser" : aiUsed ? "local model ✓" : "local model" }}
+      </span>
+    </h3>
+    <p class="hint">Paste anything. It gets split into items you can edit before saving.</p>
     <textarea
       v-model="raw"
-      :placeholder="'Example:\nFix bug where retry stalls on 503\nAdd prometheus metrics endpoint\nIdea: nightly postgres backup check'"
+      aria-label="Rough notes"
+      :placeholder="'retry stalls on 503\nadd a metrics endpoint\nidea: nightly backup check'"
       @keydown.ctrl.enter="parse"
       @keydown.meta.enter="parse"
     ></textarea>
-    <button class="btn btn-primary btn-block parse" :disabled="parsing" @click="parse">
-      {{ parsing ? "Parsing…" : "Parse with Local AI" }}
+    <button class="btn btn-primary split" :disabled="parsing" @click="parse">
+      {{ parsing ? "Splitting…" : "Split into items" }}
     </button>
-    <div v-if="warning" class="warn-line">{{ warning }}</div>
+    <div v-if="warning" class="warn">{{ warning }}</div>
 
     <template v-if="proposals.length">
-      <div class="prop-h">Proposed for {{ projectName }} ({{ proposals.length }}): tweak or drop before saving</div>
-      <div v-for="(p, idx) in proposals" :key="idx" class="prop-item">
+      <div class="prop-h">{{ proposals.length }} proposed for {{ projectName }}</div>
+      <div v-for="(p, idx) in proposals" :key="idx" class="prop">
+        <input v-model="p.title" type="text" placeholder="Title" aria-label="Title" />
+        <div v-if="p.body" class="prop-body">{{ p.body }}</div>
         <div class="row prop-row">
-          <select v-model="p.item_type">
+          <select v-model="p.item_type" aria-label="Type">
             <option v-for="t in ITEM_TYPES" :key="t" :value="t">{{ t }}</option>
           </select>
-          <select v-model="p.priority">
-            <option v-for="pr in PRIORITIES" :key="pr" :value="pr">{{ pr }}</option>
+          <select v-model="p.priority" aria-label="Priority">
+            <option v-for="pr in PRIORITIES" :key="pr" :value="pr">{{ pr.toUpperCase() }}</option>
           </select>
-          <select v-model="p.parent_id" class="grow">
+          <select v-model="p.parent_id" class="grow" aria-label="Parent">
             <option :value="null">No parent</option>
             <option v-for="c in parents" :key="c.id" :value="c.id">#{{ c.id }} {{ c.title.slice(0, 24) }}</option>
           </select>
-          <button class="btn btn-xs btn-danger" title="Drop proposal" @click="proposals.splice(idx, 1)">×</button>
+          <button class="link-btn danger" title="Drop this proposal" @click="proposals.splice(idx, 1)">Drop</button>
         </div>
-        <input v-model="p.title" type="text" placeholder="Title" />
-        <div v-if="p.body" class="prop-body muted">{{ p.body }}</div>
       </div>
       <div class="row prop-actions">
-        <button class="btn btn-sage grow" :disabled="saving" @click="approve">
-          {{ saving ? "Saving…" : `Approve & Add All (${proposals.length})` }}
+        <button class="btn btn-primary grow" :disabled="saving" @click="approve">
+          {{ saving ? "Saving…" : `Add all ${proposals.length}` }}
         </button>
         <button class="btn" :disabled="saving" @click="discard">Discard</button>
       </div>
     </template>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.tight { margin-bottom: 6px; }
-.copper { color: var(--copper); }
-.hint { font-size: 10.5px; }
-.intro { font-size: 12px; margin-bottom: 7px; line-height: 1.4; }
-.parse { margin-top: 7px; }
-.warn-line { margin-top: 7px; font-size: 11.5px; color: var(--copper); }
-.prop-h { margin-top: 10px; font-size: 11.5px; color: var(--copper); font-weight: 700; }
-.prop-item { background: #141312; border: 1px solid var(--line-hi); border-radius: 8px; padding: 9px; margin-top: 8px; }
-.prop-row { margin-bottom: 6px; }
-.prop-row select { width: auto; padding: 3px 6px; font-size: 11px; }
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0 10px; }
+textarea { display: block; border-radius: 12px; padding: 12px; }
+.split { margin-top: 10px; }
+.warn { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.prop-h { margin-top: 20px; font-size: 13px; font-weight: 600; }
+.prop { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; --field: var(--bg); }
+.prop-body { font-size: 12.5px; color: var(--muted); margin-top: 6px; white-space: pre-wrap; }
+.prop-row { margin-top: 8px; }
+.prop-row select { width: auto; padding: 4px 6px; font-size: 12px; }
 .prop-row select.grow { min-width: 0; }
-.prop-body { font-size: 11.5px; margin-top: 5px; white-space: pre-wrap; }
-.prop-actions { margin-top: 8px; }
+.prop-actions { margin-top: 10px; }
 </style>
