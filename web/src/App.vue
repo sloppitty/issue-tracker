@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { startLive, stopLive } from "./live";
 import { ago, api, auth, toast, toastError, toastState } from "./api";
 import {
@@ -215,6 +215,7 @@ watch(
     focusDraft.value = active.value?.focus ?? "";
     focusState.value = "";
     armedProjDelete.value = false;
+    renaming.value = false;
     if (!slug || slug === old) return;
     items.value = [];
     brief.value = null;
@@ -262,6 +263,32 @@ async function patchVersion(field: "version" | "next_version", ev: Event) {
     loadBrief();
   } catch (e) {
     el.value = p[field];
+    toastError(e);
+  }
+}
+
+/** Display name: click to edit, Enter or blur saves, Escape cancels. The slug never changes. */
+const NAME_MAX = 80; // mirrors the server's cap
+const renaming = ref(false);
+const nameInput = ref<HTMLInputElement>();
+
+async function startRename() {
+  renaming.value = true;
+  await nextTick();
+  nameInput.value?.select();
+}
+
+async function saveName() {
+  if (!renaming.value) return; // blur after Enter/Escape already handled it
+  const p = active.value;
+  const v = nameInput.value?.value.trim() ?? "";
+  renaming.value = false;
+  if (!p || v === p.name) return;
+  if (!v) return toast("Name can't be empty", true);
+  try {
+    replaceProject(await api.patchProject(p.slug, { name: v }));
+    toast(`Renamed ${p.slug} to ${v}`);
+  } catch (e) {
     toastError(e);
   }
 }
@@ -560,7 +587,23 @@ async function copyBrief() {
         </nav>
 
         <h1 class="title">
-          <span>{{ active.name || active.slug }}</span>
+          <input
+            v-if="renaming"
+            ref="nameInput"
+            v-live-value="active.name || active.slug"
+            class="name-in"
+            :maxlength="NAME_MAX"
+            aria-label="Project name"
+            @keydown.enter.prevent="saveName"
+            @keydown.esc="renaming = false"
+            @blur="saveName"
+          />
+          <button v-else class="name-btn" title="Rename. The slug stays the same." @click="startRename">
+            {{ active.name || active.slug }}
+          </button>
+          <span v-if="active.name && active.name !== active.slug" class="slug" title="Slug, as used by trk -p">
+            {{ active.slug }}
+          </span>
           <span class="ver" title="Shipped and target version. Edit, then Enter to save.">
             <input
               v-live-value="active.version"
@@ -798,6 +841,15 @@ async function copyBrief() {
 
 /* Header */
 .title { font: 700 36px/1.05 var(--display); letter-spacing: -0.03em; margin: 16px 0 6px; display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.name-btn, .name-in {
+  font: inherit; letter-spacing: inherit; color: var(--text); background: transparent; padding: 0;
+  border: none; border-bottom: 2px solid transparent; border-radius: 0; max-width: 100%;
+}
+.name-btn { cursor: text; text-align: left; transition: border-color 0.12s; }
+.name-btn:hover { border-bottom-color: var(--line-hi); }
+.name-in { field-sizing: content; min-width: 6ch; outline: none; border-bottom-color: var(--copper); }
+@supports not (field-sizing: content) { .name-in { width: 16ch; } }
+.slug { font: 500 12.5px var(--mono); letter-spacing: 0; color: var(--faint); }
 .ver {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-hi); border-radius: 99px; padding: 3px 11px;
   font: 500 12.5px var(--mono); letter-spacing: 0; color: var(--faint);

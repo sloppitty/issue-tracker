@@ -119,6 +119,8 @@ enum Cmd {
         #[arg(long)]
         clear: bool,
     },
+    /// Rename the project's display name (the slug stays the same)
+    Rename { name: String },
     /// Turn raw notes (arg or stdin) into item proposals
     Draft {
         text: Option<String>,
@@ -330,6 +332,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
+        Cmd::Rename { name } => {
+            let slug = ctx.slug()?;
+            let p = ctx.patch_project(&slug, &UpdateProject { name: Some(name), ..Default::default() })?;
+            ctx.ok(format!("ok {} name: {}", p.slug, p.name));
+        }
         Cmd::Draft { text, save } => {
             let slug = ctx.slug()?;
             let raw_text = match text {
@@ -474,6 +481,11 @@ mod tests {
         );
         assert_eq!(parse(&["focus", "--clear"]).cmd, Cmd::Focus { text: None, clear: true });
         assert!(Cli::try_parse_from(["trk", "focus", "x", "--clear"]).is_err());
+        assert_eq!(
+            parse(&["rename", "Issue Tracker", "-p", "demo"]).cmd,
+            Cmd::Rename { name: "Issue Tracker".into() }
+        );
+        assert!(Cli::try_parse_from(["trk", "rename"]).is_err());
         assert_eq!(parse(&["draft", "--save"]).cmd, Cmd::Draft { text: None, save: true });
         assert_eq!(
             parse(&["init", "demo", "--version", "v0.3.0"]).cmd,

@@ -19,6 +19,11 @@
   --copper-dim: rgba(232, 146, 74, 0.11);
   --sage: #93c184;
   --red: #ea6a5b;
+  /* Item types. Kept clear of the status hues (copper, sage); bug shares red on purpose. */
+  --type-goal: #c3a6ec;
+  --type-feature: #86afe6;
+  --type-task: #cbbda8;
+  --type-bug: var(--red);
   --sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --display: "Bricolage Grotesque Variable", "Geist Variable", system-ui, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -111,6 +116,12 @@ input[type="checkbox"] { accent-color: var(--cream); }
 .dot.review { border-color: var(--copper); }
 .dot.blocked { background: var(--red); border-color: var(--red); border-radius: 2px; }
 .dot.done { background: var(--sage); border-color: var(--sage); }
+
+/* Item type colour, read by TypeChip and the card accent as --tc. */
+.type-goal { --tc: var(--type-goal); }
+.type-feature { --tc: var(--type-feature); }
+.type-task { --tc: var(--type-task); }
+.type-bug { --tc: var(--type-bug); }
 
 /* Toast */
 .toast {

@@ -11,6 +11,7 @@ let typingNoteId: number | null = null; // card unmounted while its note field h
 <script setup lang="ts">
 import { age, api, toast, toastError } from "../api";
 import { STATUSES, type ItemDto, type Priority, type Relation, type Status } from "../types";
+import TypeChip from "./TypeChip.vue";
 
 /** One row in a `.group` list. Click the title to open notes, links and delete. */
 const props = defineProps<{
@@ -159,7 +160,7 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 </script>
 
 <template>
-  <div ref="root" class="it" :class="[item.status, { busy, flash, open: expanded }]" :data-item-id="item.id">
+  <div ref="root" class="it" :class="[item.status, `type-${item.item_type}`, { busy, flash, open: expanded }]" :data-item-id="item.id">
     <span class="dot" :class="dot"></span>
 
     <div class="main">
@@ -169,8 +170,8 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
       <div v-if="blockedWhy" class="why">Blocked: {{ blockedWhy }}</div>
       <div v-if="item.body" class="body">{{ item.body }}</div>
       <div class="sub mono">
+        <TypeChip :type="item.item_type" :quiet="item.status === 'done'" />
         <span>#{{ item.id }}</span>
-        <span :class="{ 'c-red': openBug }">{{ item.item_type }}</span>
         <span v-if="parent">under #{{ parent.id }}</span>
         <span v-for="l in item.links" :key="`${l.relation}-${l.to_id}`">
           {{ l.relation === "blocks" ? "blocks" : "relates to" }} #{{ l.to_id }}
@@ -236,7 +237,10 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 .it {
   display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 0 12px; align-items: start;
   padding: 12px 16px; transition: background 0.5s, opacity 0.12s;
+  /* Type accent: a thin rule on the left edge, well clear of the status dot. */
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 70%, transparent);
 }
+.it.done { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 22%, transparent); }
 .it + .it { border-top: 1px solid var(--line); }
 .it.busy { opacity: 0.6; }
 .it.flash { background: var(--copper-dim); }
@@ -253,6 +257,8 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
 .it:not(.open) .body { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sub { font-size: 12px; color: var(--faint); margin-top: 3px; }
 .sub > span + span::before { content: " · "; color: var(--faint); }
+.sub > .chip { margin-right: 8px; }
+.sub > .chip + span::before { content: none; }
 
 .r { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 1px; }
 .ag { color: var(--muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
