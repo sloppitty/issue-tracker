@@ -278,6 +278,7 @@ async fn create_project(
     .bind(req.summary.unwrap_or_default())
     .execute(&st.db)
     .await?;
+    st.notify(&req.slug);
     let (p, _) = load_project(&st.db, &req.slug).await?;
     Ok((StatusCode::CREATED, Json(p)))
 }
@@ -311,6 +312,7 @@ async fn update_project(
     .bind(req.summary)
     .execute(&st.db)
     .await?;
+    st.notify(&slug);
     if req.version.is_some_and(|v| v != old_version) {
         schedule_refresh(&st, &slug).await;
     }
@@ -322,6 +324,7 @@ async fn delete_project(State(st): State<AppState>, Path(slug): Path<String>) ->
     if res.rows_affected() == 0 {
         return Err(not_found());
     }
+    st.notify(&slug);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -431,6 +434,7 @@ async fn create_item(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    st.notify(&slug);
     Ok((StatusCode::CREATED, Json(load_item(&st.db, id).await?)))
 }
 
@@ -493,6 +497,7 @@ async fn update_item(
             .await?;
     }
     tx.commit().await?;
+    st.notify(&slug);
 
     if new_status.as_deref() == Some("done") {
         schedule_refresh(&st, &slug).await;
@@ -501,10 +506,11 @@ async fn update_item(
 }
 
 async fn delete_item(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    let res = sqlx::query("DELETE FROM items WHERE id = $1").bind(id).execute(&st.db).await?;
-    if res.rows_affected() == 0 {
-        return Err(not_found());
-    }
+    let slug: String = sqlx::query_scalar("DELETE FROM items WHERE id = $1 RETURNING project_slug")
+        .bind(id)
+        .fetch_one(&st.db)
+        .await?;
+    st.notify(&slug);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -516,6 +522,7 @@ async fn create_event(
     if req.body.trim().is_empty() {
         return Err(bad_request("body is required"));
     }
+    let slug = item_project(&st.db, id).await?;
     let row: EventRow = sqlx::query_as(
         "INSERT INTO events (item_id, actor, body) VALUES ($1, $2, $3)
          RETURNING id, item_id, actor, body, created_at",
@@ -529,6 +536,7 @@ async fn create_event(
         ApiError(StatusCode::BAD_REQUEST, _) => not_found(),
         other => other,
     })?;
+    st.notify(&slug);
     Ok((StatusCode::CREATED, Json(row.into())))
 }
 
@@ -540,13 +548,14 @@ async fn create_link(
     if req.to_id == id {
         return Err(bad_request("item cannot link to itself"));
     }
-    item_project(&st.db, id).await?;
+    let slug = item_project(&st.db, id).await?;
     sqlx::query("INSERT INTO item_links (from_id, to_id, relation) VALUES ($1, $2, $3)")
         .bind(id)
         .bind(req.to_id)
         .bind(&req.relation)
         .execute(&st.db)
         .await?;
+    st.notify(&slug);
     Ok((StatusCode::CREATED, Json(req)))
 }
 
@@ -554,6 +563,7 @@ async fn delete_link(
     State(st): State<AppState>,
     Path((id, to_id, relation)): Path<(i64, i64, String)>,
 ) -> ApiResult<StatusCode> {
+    let slug = item_project(&st.db, id).await?;
     let res = sqlx::query("DELETE FROM item_links WHERE from_id = $1 AND to_id = $2 AND relation = $3")
         .bind(id)
         .bind(to_id)
@@ -563,6 +573,7 @@ async fn delete_link(
     if res.rows_affected() == 0 {
         return Err(not_found());
     }
+    st.notify(&slug);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -588,6 +599,7 @@ async fn refresh_summary(
         .bind(&summary)
         .execute(&st.db)
         .await?;
+    st.notify(slug);
     let (project, _) = load_project(&st.db, slug).await?;
     Ok(SummaryRefreshResponse { project, ai_used, warning })
 }

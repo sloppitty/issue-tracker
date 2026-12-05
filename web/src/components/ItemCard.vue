@@ -1,5 +1,14 @@
+<script lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+
+// Kept outside the component: a live update can move an item to another section, which
+// re-mounts its card, and an open drawer or half-typed note should survive that.
+const openIds = reactive(new Set<number>());
+const noteDrafts = reactive(new Map<number, string>());
+let typingNoteId: number | null = null; // card unmounted while its note field had focus
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
 import { ago, api, toast, toastError } from "../api";
 import { STATUSES, type ItemDto, type Priority, type Relation, type Status } from "../types";
 
@@ -11,7 +20,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ changed: [] }>();
 
-const expanded = ref(false);
+const expanded = computed({
+  get: () => openIds.has(props.item.id),
+  set: (on) => void (on ? openIds.add(props.item.id) : openIds.delete(props.item.id)),
+});
 const root = ref<HTMLElement>();
 const flash = ref(false);
 
@@ -30,7 +42,22 @@ watch(
 );
 const armed = ref(false);
 const busy = ref(false);
-const note = ref("");
+const note = computed({
+  get: () => noteDrafts.get(props.item.id) ?? "",
+  set: (v) => void (v ? noteDrafts.set(props.item.id, v) : noteDrafts.delete(props.item.id)),
+});
+const noteInput = ref<HTMLInputElement>();
+onBeforeUnmount(() => {
+  if (!noteInput.value || document.activeElement !== noteInput.value) return;
+  const id = (typingNoteId = props.item.id);
+  // Only a re-mount in this same update may take the focus back.
+  nextTick(() => typingNoteId === id && (typingNoteId = null));
+});
+onMounted(() => {
+  if (typingNoteId !== props.item.id) return;
+  typingNoteId = null;
+  noteInput.value?.focus();
+});
 const linkRel = ref<Relation>("blocks");
 const linkTo = ref<number | "">("");
 
@@ -175,7 +202,7 @@ const titleOf = (id: number) => props.byId.get(id)?.title ?? "(missing)";
       </div>
       <div v-if="!item.events.length" class="muted ev-empty">No notes yet.</div>
       <form class="row note-form" @submit.prevent="addNote">
-        <input v-model="note" type="text" placeholder="Leave a steering hint for the agent (Enter to save)…" />
+        <input ref="noteInput" v-model="note" type="text" placeholder="Leave a steering hint for the agent (Enter to save)…" />
         <button class="btn btn-xs btn-primary" :disabled="busy || !note.trim()">Note</button>
       </form>
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { startLive, stopLive } from "./live";
 import { ago, api, auth, toast, toastError, toastState } from "./api";
 import {
   ITEM_TYPES,
@@ -32,7 +33,11 @@ async function boot() {
     const s = await api.authStatus();
     auth.required = s.auth_required;
     auth.authenticated = s.authenticated;
-    if (!showGate.value) await loadProjects();
+    if (!showGate.value) {
+      await loadProjects();
+      liveWanted = true;
+      syncLive();
+    }
   } catch (e) {
     bootError.value = (e as Error).message;
   } finally {
@@ -162,15 +167,46 @@ async function loadBrief() {
   }
 }
 
-/** Re-fetch everything after a mutation: rail stats, items and the live brief. */
-async function refresh() {
+/** Re-fetch after a mutation: rail stats, plus the active project's items and brief unless `activeToo` is off. */
+async function refresh(activeToo = true) {
   try {
-    await Promise.all([loadProjects(), loadItems(), loadBrief()]);
+    await Promise.all([loadProjects(), ...(activeToo ? [loadItems(), loadBrief()] : [])]);
     overviewStamp.value++;
   } catch (e) {
     toastError(e);
   }
 }
+
+// ---------- live updates pushed by the backend ----------
+// Changes are coalesced into one refetch at a time.
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+let livePending = false;
+let liveActive = false;
+
+function onLiveChange(slug: string | null) {
+  livePending = true;
+  liveActive ||= slug == null || slug === activeSlug.value;
+  liveTimer ??= setTimeout(flushLive, 200);
+}
+async function flushLive() {
+  const activeToo = liveActive;
+  livePending = liveActive = false;
+  await refresh(activeToo);
+  liveTimer = livePending ? setTimeout(flushLive, 200) : undefined;
+}
+
+// The stream is held only while the tab is visible, so background tabs do not use up the
+// browser's per-origin connections. Every (re)connect refetches, which covers the gap.
+let liveWanted = false; // booted and unlocked
+function syncLive() {
+  if (liveWanted && !document.hidden) startLive(onLiveChange);
+  else stopLive();
+}
+onMounted(() => document.addEventListener("visibilitychange", syncLive));
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncLive);
+  stopLive();
+});
 
 watch(
   () => active.value?.slug,
@@ -200,6 +236,8 @@ watch(
   (ok) => {
     if (ok && auth.required) return void boot();
     if (!ok) {
+      liveWanted = false;
+      stopLive();
       projects.value = [];
       items.value = [];
       brief.value = null;
@@ -208,6 +246,11 @@ watch(
 );
 
 // ---------- project header actions ----------
+/** `:value` that keeps text typed into a focused field, so a live refresh never eats a half-typed edit. */
+const vLiveValue = (el: HTMLInputElement, { value, oldValue }: { value: string; oldValue?: string | null }) => {
+  if (document.activeElement !== el || el.value === oldValue) el.value = value;
+};
+
 async function patchVersion(field: "version" | "next_version", ev: Event) {
   const p = active.value;
   const el = ev.target as HTMLInputElement;
@@ -293,6 +336,15 @@ async function saveFocus(slug = activeSlug.value, value = focusDraft.value) {
     toastError(e);
   }
 }
+
+// Adopt a focus set elsewhere (CLI, another tab) unless an edit here is waiting to be saved.
+// Our own save comes back trimmed; leave the draft alone then, the user may still be typing.
+watch(
+  () => active.value?.focus,
+  (f = "") => {
+    if (!focusTimer && f !== focusDraft.value.trim()) focusDraft.value = f;
+  },
+);
 
 function clearFocus() {
   focusDraft.value = "";
@@ -500,7 +552,7 @@ async function copyBrief() {
               <span class="ver-edit" title="Edit shipped and target version (Enter to save)">
                 <input
                   class="v-cur"
-                  :value="active.version"
+                  v-live-value="active.version"
                   placeholder="v0.1.0"
                   aria-label="Current version"
                   @change="patchVersion('version', $event)"
@@ -509,7 +561,7 @@ async function copyBrief() {
                 <span class="muted">→</span>
                 <input
                   class="v-nxt"
-                  :value="active.next_version"
+                  v-live-value="active.next_version"
                   placeholder="next"
                   aria-label="Next version"
                   @change="patchVersion('next_version', $event)"
