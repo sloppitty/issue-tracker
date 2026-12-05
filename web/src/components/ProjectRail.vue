@@ -56,7 +56,7 @@ async function create() {
 <template>
   <aside class="col left">
     <div class="brand">
-      <span class="logo mono">trk</span>
+      <img class="logo" src="/logo.svg" alt="trk" width="26" height="26" />
       <span class="brand-name">Steering Studio</span>
     </div>
 
@@ -133,10 +133,7 @@ async function create() {
 
 <style scoped>
 .brand { display: flex; align-items: center; gap: 8px; padding: 2px 2px 14px; }
-.logo {
-  font-weight: 800; font-size: 11.5px; letter-spacing: 0.08em; color: #141210; background: var(--copper);
-  padding: 2px 6px; border-radius: 5px;
-}
+.logo { display: block; width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 0 0 1px var(--line-hi); }
 .brand-name { font-weight: 700; font-size: 13px; letter-spacing: -0.005em; }
 
 .ov-entry {

@@ -26,7 +26,7 @@ async function unlock() {
 <template>
   <div class="gate">
     <form class="gate-card" @submit.prevent="unlock">
-      <div class="gate-logo mono">trk</div>
+      <div class="gate-logo"><img src="/logo.svg" alt="" width="32" height="32" /><span class="mono">trk</span></div>
       <h2>Steering Studio is locked</h2>
       <p class="muted">Enter the server's <code class="mono">TRACKER_TOKEN</code> to continue.</p>
       <input v-model="token" type="password" placeholder="TRACKER_TOKEN" autofocus autocomplete="current-password" />
@@ -45,7 +45,8 @@ async function unlock() {
   padding: 22px; display: flex; flex-direction: column; gap: 10px;
   box-shadow: inset 0 3px 0 var(--copper), 0 12px 40px rgba(0, 0, 0, 0.45);
 }
-.gate-logo { color: var(--copper); font-weight: 800; font-size: 13px; letter-spacing: 0.1em; }
+.gate-logo { display: flex; align-items: center; gap: 10px; color: var(--copper); font-weight: 800; font-size: 13px; letter-spacing: 0.1em; }
+.gate-logo img { display: block; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-hi); }
 h2 { font-size: 16px; }
 p { font-size: 12.5px; line-height: 1.45; }
 code { color: var(--copper); }
