@@ -13,8 +13,14 @@ use serde::Serialize;
 use shared::*;
 use std::io::Read;
 
+/// Release builds stamp the git tag via `TRK_VERSION`; local builds fall back to Cargo.
+const VERSION: &str = match option_env!("TRK_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser, Debug)]
-#[command(name = "trk", about = "Compact issue-tracker CLI for LLM agents")]
+#[command(name = "trk", version = VERSION, about = "Compact issue-tracker CLI for LLM agents")]
 struct Cli {
     #[command(flatten)]
     g: Global,

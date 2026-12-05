@@ -9,8 +9,10 @@ Items are goals, features, tasks or bugs. Status is `idea`, `todo`, `wip`, `bloc
 ```sh
 cp docker-compose.example.yml docker-compose.yml
 cp .env.example .env    # set POSTGRES_PASSWORD and TRACKER_TOKEN at minimum
-docker compose up -d --build
+docker compose up -d
 ```
+
+This pulls the published image `skorcius/issue-tracker` from Docker Hub. Set `TRACKER_VERSION` in `.env` to pin a release; uncomment `build: .` in the compose file to build from source instead.
 
 The dashboard and API are at `http://127.0.0.1:8080` (`/api/health` returns `{"ok":true}`). Migrations run on startup.
 
@@ -23,6 +25,7 @@ The port binds to `127.0.0.1` by default so a reverse proxy (Caddy, nginx, Tails
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `tracker` | Used by both containers |
 | `BIND_HOST` | `127.0.0.1` | Host interface for the published port |
 | `PORT` | `8080` | Host port |
+| `TRACKER_VERSION` | `latest` | Image tag to run |
 | `TRACKER_TOKEN` | empty | Bearer token for the API, dashboard login and `trk`. Empty means no auth |
 | `AI_BASE_URL` | empty | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Empty disables summaries and `draft` |
 | `AI_MODEL` | `default` | Model name sent to the AI endpoint |
@@ -46,12 +49,22 @@ The quickest throwaway database is the Compose one: `docker compose up -d postgr
 
 ## Installing `trk` on remote servers
 
-Build once, then copy the binary to each machine that runs agents (T3 Code servers, CI boxes, laptops).
+With Homebrew (macOS or Linux):
 
 ```sh
-cargo build --release --bin trk
-scp target/release/trk user@host:~/.local/bin/trk
+brew tap sloppitty/issue-tracker https://github.com/sloppitty/issue-tracker
+brew install trk
+brew upgrade trk    # after a new release
 ```
+
+Without Homebrew, download a static binary from the [latest release](https://github.com/sloppitty/issue-tracker/releases/latest):
+
+```sh
+curl -fsSL https://github.com/sloppitty/issue-tracker/releases/latest/download/trk-x86_64-unknown-linux-musl.tar.gz \
+  | tar -xz -C ~/.local/bin trk
+```
+
+Release assets: `trk-{x86_64,aarch64}-unknown-linux-musl.tar.gz` (static, any distro) and `trk-{x86_64,aarch64}-apple-darwin.tar.gz`. From source: `cargo build --release --bin trk`.
 
 On each host, point it at the tracker:
 
@@ -60,7 +73,19 @@ export TRACKER_URL=https://tracker.example.com
 export TRACKER_TOKEN=<same value as the server's TRACKER_TOKEN>
 ```
 
-Put those in `~/.profile` or wherever the agent's shell picks up its environment. The binary is built on the build machine's libc, so build on (or for) the oldest distro you deploy to.
+Put those in `~/.profile` or wherever the agent's shell picks up its environment.
+
+## Releasing
+
+Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml); nothing runs on ordinary pushes.
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The workflow runs the tests, pushes `skorcius/issue-tracker:0.2.0`, `:0.2` and `:latest` to Docker Hub, builds `trk` for Linux and macOS, attaches the binaries and `SHA256SUMS` to a GitHub release, and commits the updated `Formula/trk.rb` to `main`. Tags with a suffix (`v0.3.0-rc.1`) become pre-releases and skip `latest` and the formula update.
+
+One-time GitHub setup: add a repository secret `DOCKERHUB_TOKEN` holding a Docker Hub access token with Read & Write scope for `skorcius/issue-tracker`. The repository must be public for `brew install` to download the release binaries.
 
 ## `trk` cheat sheet
 

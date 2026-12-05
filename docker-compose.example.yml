@@ -15,7 +15,10 @@ services:
       retries: 10
 
   tracker:
-    build: .
+    # Published on every release tag. Pin a version (e.g. 0.2.0) or use latest.
+    image: skorcius/issue-tracker:${TRACKER_VERSION:-latest}
+    # To build from this checkout instead, uncomment and run `docker compose up -d --build`.
+    # build: .
     restart: unless-stopped
     depends_on:
       postgres:
