@@ -23,10 +23,10 @@ Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, 
 Quick command reference:
 
 - `trk brief`: compact project snapshot with focus, summary, blocked, wip, review, open bugs, and next up
-- `trk ls [--all] [--status <st>] [--type <ty>] [-q <text>]`: list items, hiding `done` by default
+- `trk ls [--all] [--status <st>] [--type <ty>] [-q <text>]`: list items, hiding `done` and `discarded` by default
 - `trk show <id>`: item body, links, and event log
 - `trk add <goal|idea|feature|task|bug> "<title>" [--status <st>] [--pri p1|p2|p3] [--parent <id>] [--blocks <id>] [--body "<text>"]`
-- `trk set <id> <todo|wip|review|blocked|done> [note] [--pri <p>] [--parent <id>]`
+- `trk set <id> <todo|wip|review|blocked|done|discarded> [note] [--pri <p>] [--parent <id>]`
 - `trk promote <id> [title] [--pri <p>] [--body "<text>"]`: create a child feature under an idea and mark the idea done
 - `trk done <id> [note]`: only once the change is on `main`
 - `trk discard <id> [note]`: close without shipping (unlike `rm`, keeps the item)
