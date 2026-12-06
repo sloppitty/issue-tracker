@@ -2,6 +2,7 @@ mod ai;
 mod api;
 mod auth;
 mod live;
+mod prs;
 
 use axum::{http::StatusCode, middleware, routing::get, Router};
 use sqlx::postgres::PgPoolOptions;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub refreshes: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     /// Slug of every project that just changed, fanned out to dashboard SSE streams.
     pub changes: broadcast::Sender<Arc<str>>,
+    /// Asks GitHub whether linked PRs have merged.
+    pub github: Arc<prs::GitHub>,
     /// Signalled on shutdown so open SSE streams end.
     pub shutdown: watch::Receiver<()>,
 }
@@ -58,8 +61,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )),
         refreshes: Arc::default(),
         changes: broadcast::channel(64).0,
+        github: Arc::new(prs::GitHub::new(
+            env("GITHUB_TOKEN"),
+            env("PR_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(120),
+        )),
         shutdown,
     };
+    tokio::spawn(prs::run(state.clone()));
 
     let public = Router::new()
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "ok": true })) }))

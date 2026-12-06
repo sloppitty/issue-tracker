@@ -12,6 +12,12 @@ pub struct ProjectStats {
     pub done: i64,
     pub wip: i64,
     pub blocked: i64,
+    /// Subset of `wip` waiting on a merge.
+    #[serde(default)]
+    pub review: i64,
+    /// Items closed as done in the last [`RECENT_HOURS`].
+    #[serde(default)]
+    pub done_recent: i64,
     pub open_bugs: i64,
     pub pct: i64,
     pub approx_brief_tokens: i64,
@@ -30,7 +36,16 @@ pub struct ProjectDto {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub stats: ProjectStats,
+    /// Last time any item changed or got a note (summary refreshes don't count).
+    #[serde(default = "Utc::now")]
+    pub last_activity: DateTime<Utc>,
+    /// Title of the item behind `last_activity`, empty if there are no items.
+    #[serde(default)]
+    pub last_item: String,
 }
+
+/// How long a project with nothing in flight stays "recent" before it counts as settled.
+pub const RECENT_HOURS: i64 = 72;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemLinkDto {
@@ -70,6 +85,9 @@ pub struct ItemDto {
     pub updated_at: DateTime<Utc>,
     pub links: Vec<ItemLinkDto>,
     pub events: Vec<EventDto>,
+    /// Pull requests that deliver this item; the server closes it once all are merged.
+    #[serde(default)]
+    pub pr_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +182,8 @@ pub struct UpdateItem {
     pub machine: Option<String>,
     pub model: Option<String>,
     pub note: Option<String>,
+    /// Replaces the item's PR list.
+    pub pr_urls: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -252,6 +272,35 @@ pub fn default_next_version(version: &str, current_next: Option<&str>) -> Option
     }
 }
 
+/// `done` and `discarded` items are closed: no longer open work.
+pub fn is_closed(status: &str) -> bool {
+    matches!(status, "done" | "discarded")
+}
+
+/// A GitHub pull request URL split into `(owner, repo, number)`.
+pub fn parse_github_pr(url: &str) -> Option<(&str, &str, u64)> {
+    let rest = url.trim().strip_prefix("https://")?.strip_prefix("github.com/")?;
+    let mut parts = rest.split(['/', '#', '?']);
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    (parts.next()? == "pull").then_some(())?;
+    let n = parts.next()?.parse().ok()?;
+    (!owner.is_empty() && !repo.is_empty()).then_some((owner, repo, n))
+}
+
+/// Every GitHub PR URL in free text, canonicalized (no trailing `/files`, query, etc.).
+pub fn find_github_prs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '"' | '\'')) {
+        if let Some((o, r, n)) = parse_github_pr(word) {
+            let url = format!("https://github.com/{o}/{r}/pull/{n}");
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+    }
+    out
+}
+
 /// Rough token count (~4 bytes per token).
 pub fn estimate_tokens(text: &str) -> i64 {
     (text.len() as i64 / 4).max(1)
@@ -261,16 +310,21 @@ pub fn estimate_tokens(text: &str) -> i64 {
 /// `approx_brief_tokens` is left at 0 for the caller to fill.
 pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
     let mut s = ProjectStats::default();
-    for it in items.iter().filter(|i| !matches!(i.item_type.as_str(), "goal" | "idea")) {
+    // Ideas aren't committed work; discarded work never shipped. Neither counts.
+    for it in items.iter().filter(|i| !matches!(i.item_type.as_str(), "goal" | "idea") && i.status != "discarded") {
         s.total += 1;
         match it.status.as_str() {
             "done" => s.done += 1,
             // Awaiting merge is still in-flight work.
-            "wip" | "review" => s.wip += 1,
+            "wip" => s.wip += 1,
+            "review" => {
+                s.wip += 1;
+                s.review += 1;
+            }
             "blocked" => s.blocked += 1,
             _ => {}
         }
-        if it.item_type == "bug" && it.status != "done" {
+        if it.item_type == "bug" && !is_closed(&it.status) {
             s.open_bugs += 1;
         }
     }
@@ -397,6 +451,7 @@ mod tests {
             updated_at: Utc::now(),
             links: vec![],
             events: vec![],
+            pr_urls: vec![],
         }
     }
 
@@ -413,6 +468,8 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             stats: ProjectStats::default(),
+            last_activity: Utc::now(),
+            last_item: String::new(),
         }
     }
 
@@ -468,9 +525,23 @@ mod tests {
             item(7, "idea", "todo", "p2", None),
             item(8, "idea", "wip", "p1", None),
             item(9, "idea", "done", "p2", None),
+            item(10, "bug", "discarded", "p1", None),
         ];
         let s = project_stats(&items);
         assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (5, 2, 2, 1, 1, 40));
+        assert_eq!(s.review, 1);
+    }
+
+    #[test]
+    fn finds_github_prs() {
+        assert_eq!(parse_github_pr("https://github.com/o/r/pull/52"), Some(("o", "r", 52)));
+        assert_eq!(parse_github_pr("https://github.com/o/r/pull/52/files?x=1"), Some(("o", "r", 52)));
+        assert_eq!(parse_github_pr("https://github.com/o/r/issues/52"), None);
+        assert_eq!(parse_github_pr("https://gitlab.com/o/r/pull/52"), None);
+        assert_eq!(
+            find_github_prs("see (https://github.com/o/r/pull/1) and https://github.com/o/r/pull/2/files, https://github.com/o/r/pull/1"),
+            vec!["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"]
+        );
     }
 
     #[test]

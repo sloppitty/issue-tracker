@@ -57,7 +57,7 @@ struct Global {
 enum Cmd {
     /// Print the compact project brief
     Brief,
-    /// List items (done hidden unless --all or --status done)
+    /// List items (done/discarded hidden unless --all or --status)
     Ls {
         #[arg(long)]
         status: Option<String>,
@@ -90,7 +90,7 @@ enum Cmd {
     /// Update an item's status (and optionally other fields)
     Set {
         id: i64,
-        /// todo | wip | review (finished, not on main yet) | blocked | done
+        /// todo | wip | review (finished, not on main yet) | blocked | done | discarded
         status: String,
         note: Option<String>,
         #[arg(long)]
@@ -114,6 +114,17 @@ enum Cmd {
     },
     /// Mark an item done (only once the change is on main; use `set <id> review` before that)
     Done { id: i64, note: Option<String> },
+    /// Close an item without shipping it (kept for history, unlike rm)
+    Discard { id: i64, note: Option<String> },
+    /// Link GitHub PRs (one, or each PR of a stack); the item turns done once all merge
+    Pr {
+        id: i64,
+        #[arg(required_unless_present = "clear")]
+        urls: Vec<String>,
+        /// Remove all PR links
+        #[arg(long, conflicts_with = "urls")]
+        clear: bool,
+    },
     /// Add a note event to an item
     Note { id: i64, text: String },
     /// Link two items (default relation: blocks)
@@ -288,7 +299,7 @@ fn run(cli: Cli) -> Result<()> {
             let items: Vec<ItemDto> = ctx.call(Method::GET, &format!("/projects/{slug}/items"), NO_BODY, &q)?;
             if !ctx.g.json {
                 let show_done = all || status.is_some();
-                for i in items.iter().filter(|i| show_done || i.status != "done") {
+                for i in items.iter().filter(|i| show_done || !is_closed(&i.status)) {
                     println!("{}", item_line(i));
                 }
             }
@@ -346,6 +357,20 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Done { id, note } => {
             let item = ctx.patch_item(id, UpdateItem { status: Some("done".into()), note, ..Default::default() })?;
             ctx.ok(format!("ok #{} {}", item.id, item.status));
+        }
+        Cmd::Discard { id, note } => {
+            let item = ctx.patch_item(id, UpdateItem { status: Some("discarded".into()), note, ..Default::default() })?;
+            ctx.ok(format!("ok #{} {}", item.id, item.status));
+        }
+        Cmd::Pr { id, urls, clear } => {
+            let mut all = Vec::new();
+            if !clear {
+                let (_, item): (_, ItemDto) = ctx.client.call(Method::GET, &format!("/items/{id}"), NO_BODY, &[])?;
+                all = item.pr_urls;
+                all.extend(urls);
+            }
+            let item = ctx.patch_item(id, UpdateItem { pr_urls: Some(all), ..Default::default() })?;
+            ctx.ok(format!("ok #{} prs: {}", item.id, if item.pr_urls.is_empty() { "none".into() } else { item.pr_urls.join(" ") }));
         }
         Cmd::Note { id, text } => {
             let (machine, model) = ctx.worker()?;
@@ -556,6 +581,18 @@ mod tests {
             Cmd::Promote { id: 9, title: Some("Ship it".into()), pri: Some("p1".into()), body: Some("spec".into()) }
         );
         assert_eq!(parse(&["promote", "9"]).cmd, Cmd::Promote { id: 9, title: None, pri: None, body: None });
+        assert_eq!(parse(&["discard", "4", "dup"]).cmd, Cmd::Discard { id: 4, note: Some("dup".into()) });
+    }
+
+    #[test]
+    fn parses_pr() {
+        assert_eq!(
+            parse(&["pr", "4", "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"]).cmd,
+            Cmd::Pr { id: 4, urls: vec!["https://github.com/o/r/pull/1".into(), "https://github.com/o/r/pull/2".into()], clear: false }
+        );
+        assert_eq!(parse(&["pr", "4", "--clear"]).cmd, Cmd::Pr { id: 4, urls: vec![], clear: true });
+        assert!(Cli::try_parse_from(["trk", "pr", "4"]).is_err());
+        assert!(Cli::try_parse_from(["trk", "pr", "4", "u", "--clear"]).is_err());
     }
 
     #[test]

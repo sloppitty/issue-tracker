@@ -225,10 +225,12 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             stats: ProjectStats::default(),
+            last_activity: Utc::now(),
+            last_item: String::new(),
         };
         assert_eq!(fallback_summary(&p), "Demo is at v0.1.0 heading to v0.2.0. No work items are tracked yet.");
         p.focus = "auth.".into();
-        p.stats = ProjectStats { total: 4, done: 2, wip: 1, blocked: 1, open_bugs: 1, pct: 50, approx_brief_tokens: 0 };
+        p.stats = ProjectStats { total: 4, done: 2, wip: 1, blocked: 1, open_bugs: 1, pct: 50, ..Default::default() };
         assert_eq!(
             fallback_summary(&p),
             "Demo is at v0.1.0 heading to v0.2.0. 2 of 4 items done (50%), 1 in progress, 1 blocked, 1 open bugs. Current focus: auth."

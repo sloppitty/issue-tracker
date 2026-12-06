@@ -32,6 +32,9 @@ pub fn item_detail(i: &ItemDto) -> String {
         let links: Vec<String> = i.links.iter().map(|l| format!("{} #{}", l.relation, l.to_id)).collect();
         let _ = writeln!(s, "links: {}", links.join(", "));
     }
+    if !i.pr_urls.is_empty() {
+        let _ = writeln!(s, "prs: {}", i.pr_urls.join(" "));
+    }
     if !i.body.trim().is_empty() {
         s.push_str("body:\n");
         for line in i.body.trim_end().lines() {

@@ -10,7 +10,7 @@ let typingNoteId: number | null = null; // card unmounted while its note field h
 
 <script setup lang="ts">
 import { age, api, toast, toastError } from "../api";
-import { STATUSES, workerLabel, type ItemDto, type Priority, type Relation, type Status } from "../types";
+import { STATUSES, isClosed, workerLabel, type ItemDto, type Priority, type Relation, type Status } from "../types";
 import TypeChip from "./TypeChip.vue";
 
 /** One row in a `.group` list. Click the title to open notes, links and delete. */
@@ -65,7 +65,8 @@ const linkTo = ref<number | "">("");
 
 const NEXT_PRI: Record<Priority, Priority> = { p1: "p2", p2: "p3", p3: "p1" };
 
-const openBug = computed(() => props.item.item_type === "bug" && props.item.status !== "done");
+const openBug = computed(() => props.item.item_type === "bug" && !isClosed(props.item.status));
+const closed = computed(() => isClosed(props.item.status));
 const worker = computed(() => workerLabel(props.item.machine, props.item.model, props.item.agent));
 /** Glyph class: status wins; an untouched bug gets a red ring so it stands out from plain todos. */
 const dot = computed(() => {
@@ -131,6 +132,32 @@ async function promote() {
   if (created) toast(`Promoted #${props.item.id} → feature #${created.id}`);
 }
 
+const close = (status: "done" | "discarded") =>
+  mutate(
+    () => api.patchItem(props.item.id, { status }),
+    `#${props.item.id} ${status === "done" ? "resolved" : "discarded"}`,
+  );
+
+// ---------- pull requests ----------
+const prDraft = ref("");
+/** `https://github.com/o/r/pull/52` -> `r#52`; anything else passes through. */
+const prLabel = (url: string) => url.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)?.slice(1).join("#") ?? url;
+function addPrs() {
+  // Several URLs at once (a stack) may be separated by spaces, commas or newlines.
+  const add = prDraft.value.split(/[\s,]+/).filter(Boolean);
+  if (!add.length) return;
+  const pr_urls = [...props.item.pr_urls, ...add];
+  mutate(async () => {
+    await api.patchItem(props.item.id, { pr_urls });
+    prDraft.value = "";
+  }, add.length === 1 ? `Watching ${prLabel(add[0])}` : `Watching ${add.length} PRs`);
+}
+const removePr = (url: string) =>
+  mutate(
+    () => api.patchItem(props.item.id, { pr_urls: props.item.pr_urls.filter((u) => u !== url) }),
+    `Stopped watching ${prLabel(url)}`,
+  );
+
 let disarm: ReturnType<typeof setTimeout> | undefined;
 function del() {
   if (!armed.value) {
@@ -192,6 +219,7 @@ function toggleCard(ev: MouseEvent) {
           {{ l.relation === "blocks" ? "blocks" : "relates to" }} #{{ l.to_id }}
         </span>
         <span v-if="blockedBy.length" class="c-red">blocked by {{ blockedBy.map((b) => `#${b.id}`).join(" ") }}</span>
+        <a v-for="u in item.pr_urls" :key="u" class="pr" :href="u" target="_blank" rel="noopener" @click.stop>{{ prLabel(u) }}</a>
         <span v-if="item.events.length">{{ item.events.length }} note{{ item.events.length === 1 ? "" : "s" }}</span>
       </div>
     </div>
@@ -229,6 +257,22 @@ function toggleCard(ev: MouseEvent) {
         <button class="btn btn-xs" :disabled="busy || !note.trim()">Add note</button>
       </form>
 
+      <div class="d-h">Pull requests <span class="hint">· marked done once all are merged</span></div>
+      <div v-for="u in item.pr_urls" :key="u" class="ev">
+        <a class="ev-body mono pr-url" :href="u" target="_blank" rel="noopener">{{ u.replace("https://github.com/", "") }}</a>
+        <button class="link-btn" title="Stop watching this PR" :disabled="busy" @click="removePr(u)">Remove</button>
+      </div>
+      <div v-if="!item.pr_urls.length" class="none">No PRs linked.</div>
+      <form class="row d-form" @submit.prevent="addPrs">
+        <input
+          v-model="prDraft"
+          type="text"
+          placeholder="https://github.com/owner/repo/pull/123 (paste several for a stack)"
+          aria-label="Pull request URLs"
+        />
+        <button class="btn btn-xs" :disabled="busy || !prDraft.trim()">Watch</button>
+      </form>
+
       <div class="d-h">Links</div>
       <div v-for="l in item.links" :key="`${l.relation}-${l.to_id}`" class="ev">
         <span class="mono ev-at">{{ l.relation.replace("_", " ") }}</span>
@@ -249,6 +293,11 @@ function toggleCard(ev: MouseEvent) {
       </form>
 
       <div class="d-foot">
+        <template v-if="!closed">
+          <button class="btn btn-xs" title="Mark done now" :disabled="busy" @click="close('done')">Resolve</button>
+          <button class="btn btn-xs" title="Close without shipping; kept in history" :disabled="busy" @click="close('discarded')">Discard</button>
+        </template>
+        <span class="grow"></span>
         <button class="link-btn danger" :class="{ armed }" :disabled="busy" @click="del">
           {{ armed ? "Click again to delete" : "Delete item" }}
         </button>
@@ -276,7 +325,8 @@ function toggleCard(ev: MouseEvent) {
   font-weight: 500; font-size: 14.5px; line-height: 1.4; border-radius: 4px;
 }
 .t:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.it.done .t { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.it.done .t, .it.discarded .t { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.it.discarded { opacity: 0.7; }
 .why { color: var(--red); font-size: 13px; margin-top: 3px; white-space: pre-wrap; }
 .body { color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 3px; white-space: pre-wrap; }
 .it:not(.open) .body { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -312,7 +362,13 @@ function toggleCard(ev: MouseEvent) {
 .none { font-size: 13px; color: var(--faint); padding: 2px 0; }
 .d-form { margin-top: 8px; }
 .rel { width: 118px; flex: none; }
-.d-foot { margin-top: 14px; }
+.d-foot { margin-top: 14px; display: flex; align-items: center; gap: 8px; }
+.d-foot .grow { flex: 1; }
+.hint { font-weight: 400; color: var(--faint); }
+.pr { color: var(--copper); text-decoration: none; }
+.pr:hover { text-decoration: underline; }
+.pr-url { color: var(--text); font-size: 12.5px; text-decoration: none; }
+.pr-url:hover { text-decoration: underline; }
 
 @media (max-width: 640px) {
   .it { grid-template-columns: 8px minmax(0, 1fr); }
