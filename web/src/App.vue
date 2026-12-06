@@ -6,6 +6,7 @@ import {
   ITEM_TYPES,
   PRIORITIES,
   STATUSES,
+  isClosed,
   type BriefResponse,
   type ItemDto,
   type ItemType,
@@ -401,7 +402,7 @@ function progress(id: number) {
     for (const c of children.value.get(pid) ?? []) {
       if (seen.has(c.id)) continue;
       seen.add(c.id);
-      if (c.item_type !== "goal" && c.item_type !== "idea") {
+      if (c.item_type !== "goal" && c.item_type !== "idea" && c.status !== "discarded") {
         total++;
         if (c.status === "done") done++;
         else if (c.status === "wip" || c.status === "review") wip++;
@@ -428,7 +429,7 @@ const FILTERS: [Filter, string][] = [
   ["missing", "Next"],
   ["ideas", "Ideas"],
   ["goals", "Goals"],
-  ["done", "Done"],
+  ["done", "Closed"],
 ];
 const filter = ref<Filter>("all");
 const search = ref("");
@@ -436,12 +437,12 @@ const PRI_RANK: Record<Priority, number> = { p1: 0, p2: 1, p3: 2 };
 const PRI_LABEL: Record<Priority, string> = { p1: "High", p2: "Normal", p3: "Low" };
 
 function matches(i: ItemDto, f: Filter) {
-  if (f === "bugs") return i.item_type === "bug" && i.status !== "done";
+  if (f === "bugs") return i.item_type === "bug" && !isClosed(i.status);
   if (f === "wip") return i.status === "wip" || i.status === "review" || i.status === "blocked";
   if (f === "missing") return i.status === "todo" && i.item_type !== "idea";
   if (f === "ideas") return i.item_type === "idea";
   if (f === "goals") return i.item_type === "goal";
-  if (f === "done") return i.status === "done";
+  if (f === "done") return isClosed(i.status);
   return true;
 }
 const filterCounts = computed(() => {
@@ -472,6 +473,7 @@ const sections = computed(() => {
     { title: "Up next", list: rest.filter((i) => i.item_type !== "bug" && i.item_type !== "idea" && waiting(i)) },
     { title: "Ideas", list: rest.filter((i) => i.item_type === "idea" && waiting(i)) },
     { title: "Done", list: rest.filter((i) => i.status === "done") },
+    { title: "Discarded", list: rest.filter((i) => i.status === "discarded") },
   ].filter((s) => s.list.length);
 });
 

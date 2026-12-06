@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Inbox</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Workshop tokens, copied from web/src/style.css */
+:root {
+  --bg: #141210; --panel: #1b1815; --card: #26221d; --line: #2c2722; --line-hi: #40382f;
+  --text: #f1ebe2; --muted: #a69b8f; --faint: #8a7f73; --cream: #f0e4cf;
+  --copper: #e8924a; --copper-dim: rgba(232,146,74,.11); --sage: #93c184; --red: #ea6a5b;
+  --sans: "Geist", system-ui, sans-serif; --display: "Bricolage Grotesque", "Geist", sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { color: var(--text); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); }
+
+.app { min-height: 640px; grid-template-columns: 244px minmax(0, 1fr); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+.left { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px 14px; display: flex; flex-direction: column; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 16px; font: 700 18px var(--display); letter-spacing: -.02em; }
+.logo { width: 22px; height: 22px; border-radius: 6px; background: var(--cream); }
+
+.nav { display: flex; justify-content: space-between; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 500; cursor: pointer; text-align: left; }
+.nav:hover { background: var(--bg); color: var(--text); }
+.att { font: 600 11.5px var(--mono); color: var(--red); }
+
+/* Section headers, T3-style: label · count · chevron */
+.sec { margin-top: 14px; }
+.sec-h { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: 0; background: none; cursor: pointer; color: var(--faint); font-size: 12.5px; }
+.sec-h:hover { color: var(--muted); }
+.sec-h .n { margin-left: auto; font-family: var(--mono); font-size: 11.5px; }
+.chev { width: 10px; height: 10px; transition: transform .15s; }
+.sec.closed .chev { transform: rotate(-90deg); }
+.sec.closed .rows { display: none; }
+.rows { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+
+.proj { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; transition: background .12s; }
+.proj:hover { background: var(--bg); }
+.proj.on { background: var(--card); }
+.nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.age { font: 11.5px var(--mono); color: var(--faint); align-self: center; }
+.meta { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; font: 11.5px var(--mono); color: var(--faint); min-width: 0; }
+.meta .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-family: var(--sans); font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.dot.wip { background: var(--copper); box-shadow: 0 0 0 3px var(--copper-dim); animation: pulse 2s ease-in-out infinite; }
+.dot.review { border: 1.5px solid var(--copper); }
+.dot.blocked { background: var(--red); border-radius: 2px; }
+.dot.done { background: var(--sage); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px transparent; } }
+.c-copper { color: var(--copper); } .c-red { color: var(--red); } .c-sage { color: var(--sage); }
+.settled .nm { color: var(--muted); }
+.empty { padding: 4px 10px 6px; font-size: 12.5px; color: var(--faint); }
+
+/* Main column: explains the rule and lets you scrub time */
+.mid { padding: 24px 24px 40px; max-width: 760px; }
+h1 { font: 600 24px/1.2 var(--display); letter-spacing: -.015em; }
+.lede { color: var(--muted); margin-top: 8px; max-width: 60ch; }
+.rules { margin-top: 22px; display: grid; gap: 10px; }
+.rule { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.rule b { font: 600 14px var(--display); }
+.rule span { color: var(--muted); font-size: 13.5px; }
+.scrub { margin-top: 28px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.scrub label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.scrub input { width: 100%; margin-top: 12px; accent-color: var(--copper); }
+.scrub .hint { margin-top: 8px; font-size: 12.5px; color: var(--faint); }
+.acts { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { padding: 6px 11px; border-radius: 8px; border: 1px solid var(--line-hi); background: var(--card); font-size: 12.5px; cursor: pointer; }
+.btn:hover { border-color: var(--muted); }
+.log { margin-top: 14px; font: 12px var(--mono); color: var(--faint); min-height: 18px; }
+.qs { margin-top: 28px; }
+.qs h2 { font: 600 15px var(--display); margin-bottom: 8px; }
+.qs li { color: var(--muted); font-size: 13.5px; margin: 0 0 6px 18px; }
+
+@media (max-width: 620px) {
+  .app { grid-template-columns: 1fr; }
+  .left { border-right: 0; border-bottom: 1px solid var(--line); }
+  .mid { padding: 20px 16px 60px; }
+  .rule { grid-template-columns: 1fr; gap: 2px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="left">
+    <div class="brand"><span class="logo"></span>trk</div>
+    <button class="nav"><span>Overview</span><span class="att" id="att"></span></button>
+    <div id="sections"></div>
+  </aside>
+
+  <main class="mid">
+    <h1>Project inbox</h1>
+    <p class="lede">The rail sorts projects by whether they need you, like T3's thread list. Live work sits on top, recently shipped work stays visible for a few days, and quiet projects fold away until something starts again.</p>
+
+    <div class="rules">
+      <div class="rule"><b class="c-copper">Working</b><span>Has any item in <span class="mono">wip</span>, <span class="mono">review</span> or <span class="mono">blocked</span>. Blocked projects sort first, then most recent activity.</span></div>
+      <div class="rule"><b class="c-sage">Recent</b><span>Nothing in flight, but something changed in the last 3 days (an item closed, a PR merged, a note). Shows what finished.</span></div>
+      <div class="rule"><b>Settled</b><span>Quiet for 3+ days. Collapsed with a count. Jumps back to Working the moment an item goes <span class="mono">wip</span>.</span></div>
+    </div>
+
+    <div class="scrub">
+      <label><span>Fast-forward time</span><span class="mono" id="when">now</span></label>
+      <input id="t" type="range" min="0" max="120" step="1" value="0" aria-label="Hours from now">
+      <p class="hint">Drag to watch projects drift from Working to Recent to Settled.</p>
+      <div class="acts">
+        <button class="btn" id="merge">Merge trk's PR</button>
+        <button class="btn" id="wake">Start work on blog</button>
+        <button class="btn" id="reset">Reset</button>
+      </div>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="qs">
+      <h2>Open questions</h2>
+      <ul>
+        <li>Should Recent's window be 3 days, or configurable?</li>
+        <li>Does <span class="mono">review</span> belong in Working, or in its own "Waiting on merge" section now that PRs auto-close?</li>
+        <li>Should projects with only <span class="mono">todo</span> items but recent activity count as Recent? (Here: yes.)</li>
+        <li>Snooze a project by hand, like T3's Snoozed?</li>
+      </ul>
+    </div>
+  </main>
+</div>
+
+<script>
+const H = 3600e3, NOW = Date.now();
+// Mock fleet. `ago` = hours since last activity. `what` = latest notable event.
+const seed = () => [
+  { slug: "issue-tracker", name: "Issue Tracker", wip: 1, review: 2, blocked: 0, ago: 0.1, what: "PR links that auto-close items" },
+  { slug: "octopushy",     name: "Octopushy",     wip: 2, review: 0, blocked: 0, ago: 0.3, what: "Reimagine the app design" },
+  { slug: "portfolio",     name: "Portfolio Tracker", wip: 0, review: 1, blocked: 1, ago: 5, what: "Blocked: waiting on broker API key" },
+  { slug: "trk",           name: "trk CLI",       wip: 0, review: 1, blocked: 0, ago: 20, what: "Homebrew formula for v0.4.0" },
+  { slug: "groups",        name: "Groups",        wip: 0, review: 0, blocked: 0, ago: 9,  what: "3 items done today", doneRecent: 3 },
+  { slug: "defi-sum",      name: "DeFi Summary",  wip: 0, review: 0, blocked: 0, ago: 50, what: "Release v1.2 shipped", doneRecent: 5 },
+  { slug: "backup",        name: "Backup Box",    wip: 0, review: 0, blocked: 0, ago: 140, what: "All shipped" },
+  { slug: "explore",       name: "Explore",       wip: 0, review: 0, blocked: 0, ago: 400, what: "2 ideas, nothing started" },
+  { slug: "blog",          name: "Blog",          wip: 0, review: 0, blocked: 0, ago: 900, what: "Last post published" },
+];
+let fleet = seed(), shift = 0, active = "issue-tracker";
+const open = { working: true, recent: true, settled: false };
+
+const inFlight = (p) => p.wip + p.review + p.blocked > 0;
+const age = (h) => h < 1 ? `${Math.max(1, Math.round(h * 60))}m` : h < 24 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`;
+function bucket(p) {
+  if (inFlight(p)) return "working";
+  return p.ago + shift < 72 ? "recent" : "settled";
+}
+
+function row(p, b) {
+  const h = p.ago + shift;
+  const pills = [];
+  if (p.blocked) pills.push(`<span class="pill c-red"><span class="dot blocked"></span>${p.blocked}</span>`);
+  if (p.wip) pills.push(`<span class="pill c-copper"><span class="dot wip"></span>${p.wip}</span>`);
+  if (p.review) pills.push(`<span class="pill c-copper"><span class="dot review"></span>${p.review}</span>`);
+  if (b === "recent" && p.doneRecent) pills.push(`<span class="pill c-sage"><span class="dot done"></span>${p.doneRecent}</span>`);
+  return `<button class="proj ${p.slug === active ? "on" : ""} ${b}" data-slug="${p.slug}">
+    <span class="nm">${p.name}</span><span class="age">${age(h)}</span>
+    <span class="meta">${pills.join("")}<span class="what">${p.what}</span></span>
+  </button>`;
+}
+
+const LABEL = { working: "Working", recent: "Recent", settled: "Settled" };
+function render() {
+  const groups = { working: [], recent: [], settled: [] };
+  for (const p of fleet) groups[bucket(p)].push(p);
+  groups.working.sort((a, b) => (b.blocked > 0) - (a.blocked > 0) || a.ago - b.ago);
+  groups.recent.sort((a, b) => a.ago - b.ago);
+  groups.settled.sort((a, b) => a.ago - b.ago);
+  document.getElementById("sections").innerHTML = Object.keys(groups).map((k) => `
+    <div class="sec ${open[k] ? "" : "closed"}">
+      <button class="sec-h" data-sec="${k}" aria-expanded="${open[k]}">
+        <span>${LABEL[k]}</span><span class="n">${groups[k].length}</span>
+        <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5 5 6.5 8 3.5"/></svg>
+      </button>
+      <div class="rows">${groups[k].map((p) => row(p, k)).join("") || `<div class="empty">Nothing here.</div>`}</div>
+    </div>`).join("");
+  const att = fleet.reduce((n, p) => n + p.blocked, 0);
+  document.getElementById("att").textContent = att || "";
+  document.getElementById("when").textContent = shift ? `+${age(shift)}` : "now";
+}
+
+document.getElementById("sections").addEventListener("click", (e) => {
+  const sec = e.target.closest("[data-sec]");
+  if (sec) { open[sec.dataset.sec] = !open[sec.dataset.sec]; return render(); }
+  const p = e.target.closest("[data-slug]");
+  if (p) { active = p.dataset.slug; render(); }
+});
+const t = document.getElementById("t"), log = document.getElementById("log");
+t.addEventListener("input", () => { shift = +t.value; render(); });
+const touch = (slug, fn, msg) => {
+  const p = fleet.find((x) => x.slug === slug);
+  fn(p); p.ago = -shift; log.textContent = msg; render();
+};
+document.getElementById("merge").onclick = () =>
+  touch("trk", (p) => { p.review = 0; p.doneRecent = 1; p.what = "PR merged, item closed by github"; }, "trk CLI: PR merged → Working to Recent");
+document.getElementById("wake").onclick = () =>
+  touch("blog", (p) => { p.wip = 1; p.what = "Draft: year in review"; }, "Blog: item set wip → Settled to Working");
+document.getElementById("reset").onclick = () => { fleet = seed(); shift = 0; t.value = 0; log.textContent = ""; render(); };
+render();
+</script>
+</body>
+</html>

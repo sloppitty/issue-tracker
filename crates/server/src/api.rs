@@ -95,6 +95,7 @@ struct ItemRow {
     agent: String,
     machine: String,
     model: String,
+    pr_urls: Vec<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -142,12 +143,35 @@ impl From<ItemRow> for ItemDto {
             updated_at: r.updated_at,
             links: vec![],
             events: vec![],
+            pr_urls: r.pr_urls,
         }
     }
 }
 
-/// Builds a project DTO with stats computed from its items.
-fn project_dto(r: ProjectRow, items: &[ItemDto]) -> ProjectDto {
+/// The newest note/event per project: `(slug, at, item title)`.
+type LastEvent = (String, DateTime<Utc>, String);
+
+async fn last_events(db: &PgPool, slug: Option<&str>) -> sqlx::Result<HashMap<String, (DateTime<Utc>, String)>> {
+    let rows: Vec<LastEvent> = sqlx::query_as(
+        "SELECT DISTINCT ON (i.project_slug) i.project_slug, e.created_at, i.title
+         FROM events e JOIN items i ON i.id = e.item_id
+         WHERE $1::text IS NULL OR i.project_slug = $1
+         ORDER BY i.project_slug, e.created_at DESC, e.id DESC",
+    )
+    .bind(slug)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(s, at, title)| (s, (at, title))).collect())
+}
+
+/// Builds a project DTO with stats computed from its items. `last_event` is the project's
+/// newest event; item edits that write no event are covered by `updated_at`.
+fn project_dto(r: ProjectRow, items: &[ItemDto], last_event: Option<(DateTime<Utc>, String)>) -> ProjectDto {
+    let (mut last_activity, mut last_item) = last_event.unwrap_or((r.created_at, String::new()));
+    if let Some(i) = items.iter().max_by_key(|i| i.updated_at).filter(|i| i.updated_at > last_activity) {
+        (last_activity, last_item) = (i.updated_at, i.title.clone());
+    }
+    let since = Utc::now() - chrono::Duration::hours(RECENT_HOURS);
     let mut p = ProjectDto {
         slug: r.slug,
         name: r.name,
@@ -160,7 +184,11 @@ fn project_dto(r: ProjectRow, items: &[ItemDto]) -> ProjectDto {
         created_at: r.created_at,
         updated_at: r.updated_at,
         stats: project_stats(items),
+        last_activity,
+        last_item,
     };
+    p.stats.done_recent =
+        items.iter().filter(|i| i.item_type != "goal" && i.status == "done" && i.updated_at > since).count() as i64;
     p.stats.approx_brief_tokens = estimate_tokens(&format_brief(&p, items));
     p
 }
@@ -168,7 +196,7 @@ fn project_dto(r: ProjectRow, items: &[ItemDto]) -> ProjectDto {
 const PROJECT_COLS: &str =
     "slug, name, repo, host, version, next_version, focus, summary, created_at, updated_at";
 const ITEM_COLS: &str =
-    "id, project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model, created_at, updated_at";
+    "id, project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model, pr_urls, created_at, updated_at";
 
 #[derive(Deserialize, Default)]
 struct ItemFilter {
@@ -228,7 +256,8 @@ async fn load_project(db: &PgPool, slug: &str) -> ApiResult<(ProjectDto, Vec<Ite
         .fetch_one(db)
         .await?;
     let items = fetch_items(db, Some(slug), &ItemFilter::default()).await?;
-    Ok((project_dto(row, &items), items))
+    let last = last_events(db, Some(slug)).await?.remove(slug);
+    Ok((project_dto(row, &items, last), items))
 }
 
 async fn load_item(db: &PgPool, id: i64) -> ApiResult<ItemDto> {
@@ -259,11 +288,13 @@ async fn list_projects(State(st): State<AppState>) -> ApiResult<Json<Vec<Project
     for it in fetch_items(&st.db, None, &ItemFilter::default()).await? {
         by_project.entry(it.project_slug.clone()).or_default().push(it);
     }
+    let mut last_events = last_events(&st.db, None).await?;
     Ok(Json(
         rows.into_iter()
             .map(|r| {
                 let items = by_project.remove(&r.slug).unwrap_or_default();
-                project_dto(r, &items)
+                let last = last_events.remove(&r.slug);
+                project_dto(r, &items, last)
             })
             .collect(),
     ))
@@ -509,18 +540,28 @@ async fn update_item(
     }
     let actor = req.agent.as_deref().unwrap_or("human");
     let (machine, model) = require_worker(actor, req.machine.as_deref(), req.model.as_deref())?;
+    let mut pr_urls = req.pr_urls.map(|urls| clean_pr_urls(&urls)).transpose()?;
     let mut tx = st.db.begin().await?;
-    let (old_status, slug): (String, String) =
-        sqlx::query_as("SELECT status, project_slug FROM items WHERE id = $1 FOR UPDATE")
+    let (old_status, slug, old_prs): (String, String, Vec<String>) =
+        sqlx::query_as("SELECT status, project_slug, pr_urls FROM items WHERE id = $1 FOR UPDATE")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
+    // `trk set <id> review "<PR url>"`: the note is where agents put the PR, so watch it.
+    if req.status.as_deref() == Some("review") && pr_urls.is_none() {
+        let found = req.note.as_deref().map(find_github_prs).unwrap_or_default();
+        if found.iter().any(|u| !old_prs.contains(u)) {
+            let mut all = old_prs.clone();
+            all.extend(found.into_iter().filter(|u| !old_prs.contains(u)));
+            pr_urls = Some(all);
+        }
+    }
     sqlx::query(
         "UPDATE items SET item_type = COALESCE($2, item_type), status = COALESCE($3, status),
            priority = COALESCE($4, priority),
            parent_id = CASE WHEN $5 THEN NULL ELSE COALESCE($6, parent_id) END,
            title = COALESCE($7, title), body = COALESCE($8, body), agent = $9,
-           machine = $10, model = $11, updated_at = now()
+           machine = $10, model = $11, pr_urls = COALESCE($12, pr_urls), updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -534,6 +575,7 @@ async fn update_item(
     .bind(actor)
     .bind(&machine)
     .bind(&model)
+    .bind(&pr_urls)
     .execute(&mut *tx)
     .await?;
 
@@ -542,8 +584,13 @@ async fn update_item(
     if let Some(s) = &new_status {
         events.push(format!("status {old_status} -> {s}"));
     }
+    // The note goes right after the status event: the dashboard reads a blocked reason from there.
     if let Some(n) = req.note.filter(|n| !n.trim().is_empty()) {
         events.push(n);
+    }
+    let prs_added = pr_urls.as_ref().is_some_and(|new| new.iter().any(|u| !old_prs.contains(u)));
+    if let Some(new) = pr_urls.as_ref().filter(|new| **new != old_prs) {
+        events.push(if new.is_empty() { "PR links cleared".into() } else { format!("watching PRs: {}", new.join(" ")) });
     }
     for body in events {
         sqlx::query("INSERT INTO events (item_id, actor, machine, model, body) VALUES ($1, $2, $3, $4, $5)")
@@ -560,6 +607,11 @@ async fn update_item(
 
     if new_status.as_deref() == Some("done") {
         schedule_refresh(&st, &slug).await;
+    }
+    if prs_added {
+        // Check right away so an already-merged PR closes the item without waiting a poll.
+        let st = st.clone();
+        tokio::spawn(async move { crate::prs::check(&st, Some(id)).await });
     }
     Ok(Json(load_item(&st.db, id).await?))
 }
@@ -730,6 +782,20 @@ async fn delete_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Validates and canonicalizes PR links. GitHub only: that is the host the watcher can ask.
+fn clean_pr_urls(urls: &[String]) -> ApiResult<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for u in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
+        let (o, r, n) = parse_github_pr(u)
+            .ok_or_else(|| bad_request(format!("not a GitHub pull request URL: {u}")))?;
+        let url = format!("https://github.com/{o}/{r}/pull/{n}");
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    Ok(out)
+}
+
 // ---------- AI ----------
 
 /// Regenerates `projects.summary`. Without AI (or on failure) it saves a deterministic
@@ -765,7 +831,7 @@ async fn refresh_summary_handler(
 }
 
 /// Debounced background refresh: each call restarts a 15s timer for the project.
-async fn schedule_refresh(st: &AppState, slug: &str) {
+pub(crate) async fn schedule_refresh(st: &AppState, slug: &str) {
     if !st.ai.enabled() {
         return;
     }
@@ -822,7 +888,14 @@ async fn draft(
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_name, require_worker, valid_slug, MAX_NAME_CHARS};
+    use super::{clean_name, clean_pr_urls, require_worker, valid_slug, MAX_NAME_CHARS};
+
+    #[test]
+    fn cleans_pr_urls() {
+        let urls = ["https://github.com/o/r/pull/3/files".into(), " ".into(), "https://github.com/o/r/pull/3".into()];
+        assert_eq!(clean_pr_urls(&urls).ok(), Some(vec!["https://github.com/o/r/pull/3".to_string()]));
+        assert!(clean_pr_urls(&["https://example.com/x".into()]).is_err());
+    }
 
     #[test]
     fn validates_slugs() {

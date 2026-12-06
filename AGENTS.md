@@ -9,7 +9,7 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
 3. Load full context only when needed via `trk show <id>` or `trk ls`. Avoid dumping JSON unless scripting (`--json`).
 4. Record important decisions, blockers, or dead ends with `trk note <id> "<one-line note>"`. If an item cannot proceed, mark it `trk set <id> blocked "<reason>"`.
 5. Log out-of-scope bugs instead of fixing them silently: `trk add bug "<title>" --parent <id> --blocks <id>`.
-6. When the work is finished but not yet on `main` (open PR, unmerged branch), mark it `trk set <id> review "<PR url or branch>"`. Never `trk done` an item whose change hasn't landed on `main`.
+6. When the work is finished but not yet on `main` (open PR, unmerged branch), mark it `trk set <id> review "<PR url or branch>"`. Never `trk done` an item whose change hasn't landed on `main`. GitHub PR URLs in that note are watched: the server marks the item `done` once every linked PR merges. Link more with `trk pr <id> <url>...` (e.g. each PR of a stack).
 7. Once the change is on `main`, close the item with a short summary of what changed: `trk done <id> "<what changed>"`. When `trk brief` lists `review:` items, check whether they've merged and close them.
 8. Use `idea` as the item type for uncommitted work: suggestions, explorations, redesigns, prototypes, and "let's see some options" work. An idea moves through normal statuses (`todo` → `wip` → `done`) as you explore it, without counting toward project progress or `trk brief`'s `next:` list. Once the user approves it, run `trk promote <id>` to create a follow-up `feature` under the idea and mark the idea `done`.
    - `todo`: queued, nobody has started.
@@ -18,17 +18,19 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
    Add future work only after the user agrees to track it.
 9. Update releases with `trk version <ver>` only after a release actually ships. `--next` defaults to +1 minor, so pass it only for a different target.
 
-Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point.
+Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point and `discarded` (closed without shipping, kept for history).
 
 Quick command reference:
 
 - `trk brief`: compact project snapshot with focus, summary, blocked, wip, review, open bugs, and next up
-- `trk ls [--all] [--status <st>] [--type <ty>] [-q <text>]`: list items, hiding `done` by default
+- `trk ls [--all] [--status <st>] [--type <ty>] [-q <text>]`: list items, hiding `done` and `discarded` by default
 - `trk show <id>`: item body, links, and event log
 - `trk add <goal|idea|feature|task|bug> "<title>" [--status <st>] [--pri p1|p2|p3] [--parent <id>] [--blocks <id>] [--body "<text>"]`
-- `trk set <id> <todo|wip|review|blocked|done> [note] [--pri <p>] [--parent <id>]`
+- `trk set <id> <todo|wip|review|blocked|done|discarded> [note] [--pri <p>] [--parent <id>]`
 - `trk promote <id> [title] [--pri <p>] [--body "<text>"]`: create a child feature under an idea and mark the idea done
 - `trk done <id> [note]`: only once the change is on `main`
+- `trk discard <id> [note]`: close without shipping (unlike `rm`, keeps the item)
+- `trk pr <id> <url>... | --clear`: watch GitHub PRs; the item turns `done` when all merge
 - `trk note <id> "<text>"`
 - `trk link <from> <to> [blocks|relates_to]` / `trk unlink <from> <to> [relation]`
 - `trk focus ["<text>" | --clear]`

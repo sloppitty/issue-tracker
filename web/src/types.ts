@@ -1,11 +1,12 @@
 export type ItemType = "goal" | "idea" | "feature" | "task" | "bug";
-/** `review` = finished but not merged to main yet. */
-export type Status = "todo" | "wip" | "review" | "blocked" | "done";
+/** `review` = finished but not merged to main yet. `discarded` = closed without shipping. */
+export type Status = "todo" | "wip" | "review" | "blocked" | "done" | "discarded";
 export type Priority = "p1" | "p2" | "p3";
 export type Relation = "blocks" | "relates_to";
 
 export const ITEM_TYPES: ItemType[] = ["task", "feature", "bug", "idea", "goal"];
-export const STATUSES: Status[] = ["todo", "wip", "review", "blocked", "done"];
+export const STATUSES: Status[] = ["todo", "wip", "review", "blocked", "done", "discarded"];
+export const isClosed = (s: Status) => s === "done" || s === "discarded";
 export const PRIORITIES: Priority[] = ["p1", "p2", "p3"];
 
 export interface AuthStatusResponse {
@@ -18,6 +19,10 @@ export interface ProjectStats {
   done: number;
   wip: number;
   blocked: number;
+  /** Subset of `wip` waiting on a merge. */
+  review: number;
+  /** Items closed as done in the last RECENT_HOURS. */
+  done_recent: number;
   open_bugs: number;
   pct: number;
   approx_brief_tokens: number;
@@ -35,7 +40,14 @@ export interface ProjectDto {
   created_at: string;
   updated_at: string;
   stats: ProjectStats;
+  /** Last time any item changed or got a note. */
+  last_activity: string;
+  /** Title of the item behind last_activity. */
+  last_item: string;
 }
+
+/** A project with nothing in flight stays "recent" this long, then counts as settled. */
+export const RECENT_HOURS = 72;
 
 export interface ItemLinkDto {
   to_id: number;
@@ -68,6 +80,8 @@ export interface ItemDto {
   updated_at: string;
   links: ItemLinkDto[];
   events: EventDto[];
+  /** GitHub PRs that deliver this item; the server marks it done once all merge. */
+  pr_urls: string[];
 }
 
 export function workerLabel(machine: string, model: string, fallback: string): string {
@@ -143,4 +157,5 @@ export interface ItemPatch {
   machine?: string;
   model?: string;
   note?: string;
+  pr_urls?: string[];
 }

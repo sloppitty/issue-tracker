@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { age, api, toastError } from "../api";
-import { workerLabel, type ItemDto, type Priority, type ProjectDto } from "../types";
+import { isClosed, workerLabel, type ItemDto, type Priority, type ProjectDto } from "../types";
 import ProgressBar from "./ProgressBar.vue";
 import ProjectStatus from "./ProjectStatus.vue";
 import RepoLink from "./RepoLink.vue";
@@ -64,7 +64,7 @@ const byPriThenRecent = (a: ItemDto, b: ItemDto) =>
 
 const attention = computed(() =>
   all.value
-    .filter((i) => i.item_type !== "goal" && (i.status === "blocked" || (i.item_type === "bug" && i.status !== "done")))
+    .filter((i) => i.item_type !== "goal" && (i.status === "blocked" || (i.item_type === "bug" && !isClosed(i.status))))
     .sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked") || byPriThenRecent(a, b)),
 );
 const activeWip = computed(() =>
