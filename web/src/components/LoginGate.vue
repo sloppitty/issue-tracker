@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { api, ApiError } from "../api";
+import { api, ApiError, auth } from "../api";
 
 const emit = defineEmits<{ unlocked: [] }>();
 const token = ref("");
@@ -12,7 +12,7 @@ async function unlock() {
   busy.value = true;
   error.value = "";
   try {
-    await api.login(token.value.trim());
+    auth.aiEnabled = !!(await api.login(token.value.trim())).ai_enabled;
     token.value = "";
     emit("unlocked");
   } catch (e) {

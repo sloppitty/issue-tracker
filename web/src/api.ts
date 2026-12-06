@@ -16,7 +16,7 @@ import type {
 } from "./types";
 
 /** Shared auth state. Any 401 flips `authenticated` off so App shows the gate. */
-export const auth = reactive({ required: false, authenticated: true });
+export const auth = reactive({ required: false, authenticated: true, aiEnabled: false });
 
 /** Single global toast. */
 export const toastState = reactive({ msg: "", error: false, n: 0 });
@@ -72,7 +72,7 @@ const WEB_WORKER = { agent: "human", machine: "web" };
 
 export const api = {
   authStatus: () => req<AuthStatusResponse>("GET", "/auth/status"),
-  login: (token: string) => req<void>("POST", "/auth/login", { token }),
+  login: (token: string) => req<AuthStatusResponse>("POST", "/auth/login", { token }),
   logout: () => req<void>("POST", "/auth/logout"),
 
   projects: () => req<ProjectDto[]>("GET", "/projects"),

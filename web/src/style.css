@@ -44,13 +44,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 
 /* Layout */
 .app { height: 100vh; display: grid; grid-template-columns: 236px minmax(0, 1fr) 336px; overflow: hidden; }
-.app.is-overview { grid-template-columns: 236px minmax(0, 1fr); }
+.app.is-overview, .app.no-rail { grid-template-columns: 236px minmax(0, 1fr); }
 .col { overflow-y: auto; }
 .left { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px 14px; display: flex; flex-direction: column; --field: var(--bg); }
 .mid { padding: 22px 32px 84px; }
 .right { border-left: 1px solid var(--line); padding: 22px 18px 84px; display: flex; flex-direction: column; gap: 28px; }
 @media (max-width: 1120px) {
-  .app, .app.is-overview { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
+  .app, .app.is-overview, .app.no-rail { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
   .left { max-height: 46vh; border-right: none; border-bottom: 1px solid var(--line); }
   .mid { padding: 18px 18px 40px; }
   .right { border-left: none; border-top: 1px solid var(--line); padding: 22px 18px 84px; }

@@ -34,6 +34,7 @@ async function boot() {
     const s = await api.authStatus();
     auth.required = s.auth_required;
     auth.authenticated = s.authenticated;
+    auth.aiEnabled = !!s.ai_enabled;
     if (!showGate.value) {
       await loadProjects();
       liveWanted = true;
@@ -75,6 +76,15 @@ const activeSlug = ref(store.get("trk.activeSlug") ?? "");
 const active = computed(() => projects.value.find((p) => p.slug === activeSlug.value));
 watch(activeSlug, (s) => store.set("trk.activeSlug", s));
 
+// Right rail (rough notes + brief): open by default only when the server has AI configured;
+// once the viewer toggles it, their choice wins.
+const railPref = ref(store.get("trk.rail"));
+const railOpen = computed(() => (railPref.value ? railPref.value === "open" : auth.aiEnabled));
+function toggleRail() {
+  railPref.value = railOpen.value ? "closed" : "open";
+  store.set("trk.rail", railPref.value);
+}
+
 // ---------- view: fleet overview vs. a single project ----------
 type View = "overview" | "project";
 const view = ref<View>(store.get("trk.view") === "project" ? "project" : "overview");
@@ -106,7 +116,10 @@ function openProject(slug: string, itemId?: number) {
 function settleHighlight() {
   const id = highlightId.value;
   if (id == null) return;
-  if (byId.value.get(id)?.item_type === "goal") filter.value = "goals"; // goals only list under the Goals filter
+  const it = byId.value.get(id);
+  if (it?.item_type === "goal") filter.value = "goals"; // goals only list under the Goals filter
+  const parent = it?.parent_id == null ? undefined : byId.value.get(it.parent_id);
+  if (parent && isFolded(parent)) toggleFold(parent); // nested under a folded feature
   clearTimeout(highlightTimer);
   highlightTimer = setTimeout(() => (highlightId.value = null), 2600);
 }
@@ -477,6 +490,51 @@ const sections = computed(() => {
   ].filter((s) => s.list.length);
 });
 
+// ---------- group by feature ----------
+// Tasks (and bugs) whose parent is a feature list under that feature instead of in a status
+// section. Features with nothing under them stay in the status sections.
+const groupByFeature = ref(store.get("trk.groupByFeature") !== "off");
+watch(groupByFeature, (on) => store.set("trk.groupByFeature", on ? "on" : "off"));
+/** Folded features. A closed feature starts folded unless a filter or search is narrowing the list. */
+const collapsed = ref(new Set<number>());
+const expandedClosed = ref(new Set<number>());
+const STATUS_RANK: Record<Status, number> = { blocked: 0, wip: 1, review: 2, todo: 3, done: 4, discarded: 5 };
+const byStatus = (a: ItemDto, b: ItemDto) =>
+  STATUS_RANK[a.status] - STATUS_RANK[b.status] || PRI_RANK[a.priority] - PRI_RANK[b.priority] || a.id - b.id;
+
+const grouping = computed(() => groupByFeature.value && filter.value !== "goals");
+/** Each feature with its matching children. Shown when the feature or any child matches the filter. */
+const families = computed(() => {
+  if (!grouping.value) return [];
+  const shown = new Set(visible.value.map((i) => i.id));
+  return items.value
+    .filter((f) => f.item_type === "feature" && children.value.get(f.id)?.length)
+    .map((f) => {
+      const own = children.value.get(f.id)!.filter((k) => !isFamily(k));
+      return { f, kids: own.filter((k) => shown.has(k.id)).sort(byStatus), all: own.length };
+    })
+    .filter(({ f, kids }) => kids.length || shown.has(f.id))
+    .sort((a, b) => byStatus(a.f, b.f))
+    .map((x) => ({ ...x, ...progress(x.f.id) }));
+});
+/** A feature with children heads its own family, so it is not also listed under its parent. */
+const isFamily = (i: ItemDto) => i.item_type === "feature" && !!children.value.get(i.id)?.length;
+const nestedIds = computed(() => new Set(families.value.flatMap(({ f, kids }) => [f.id, ...kids.map((k) => k.id)])));
+/** Status sections, minus anything already listed under a feature. */
+const looseSections = computed(() =>
+  sections.value
+    .map((s) => ({ ...s, list: s.list.filter((i) => !nestedIds.value.has(i.id)) }))
+    .filter((s) => s.list.length),
+);
+const closedStartsFolded = (f: ItemDto) => isClosed(f.status) && filter.value === "all" && !search.value.trim();
+function isFolded(f: ItemDto) {
+  return closedStartsFolded(f) ? !expandedClosed.value.has(f.id) : collapsed.value.has(f.id);
+}
+function toggleFold(f: ItemDto) {
+  const set = closedStartsFolded(f) ? expandedClosed.value : collapsed.value;
+  if (!set.delete(f.id)) set.add(f.id);
+}
+
 // ---------- quick add composer ----------
 const composerOpen = ref(false);
 const savingItem = ref(false);
@@ -552,7 +610,7 @@ async function copyBrief() {
 
   <LoginGate v-else-if="showGate" @unlocked="auth.authenticated = true" />
 
-  <div v-else class="app" :class="{ 'is-overview': onOverview }">
+  <div v-else class="app" :class="{ 'is-overview': onOverview, 'no-rail': !railOpen }">
     <ProjectRail
       ref="rail"
       :projects="projects"
@@ -586,6 +644,9 @@ async function copyBrief() {
             <span class="cur">{{ active.name || active.slug }}</span>
           </span>
           <span class="acts">
+            <button class="link-btn" :aria-pressed="railOpen" @click="toggleRail">
+              {{ railOpen ? "Hide panel" : "Notes & brief" }}
+            </button>
             <button class="link-btn" :disabled="refreshingSummary" @click="refreshSummary">
               {{ refreshingSummary ? "Summarizing…" : "Refresh summary" }}
             </button>
@@ -715,6 +776,9 @@ async function copyBrief() {
               {{ label }}<span class="f-n mono">{{ filterCounts[k] }}</span>
             </button>
           </div>
+          <label class="chk group-chk" title="List tasks under their feature">
+            <input v-model="groupByFeature" type="checkbox" /> Group by feature
+          </label>
           <div class="search-wrap">
             <input v-model="search" type="text" class="search" placeholder="Filter items" aria-label="Filter items" />
             <button v-if="search" class="search-x" title="Clear" aria-label="Clear filter" @click="search = ''">×</button>
@@ -778,7 +842,46 @@ async function copyBrief() {
           <div v-for="n in 4" :key="n" class="skel"></div>
         </div>
         <template v-else>
-          <section v-for="s in sections" :key="s.title" class="bucket">
+          <section v-if="families.length" class="bucket">
+            <h2 class="sec-h">Features <span class="n">{{ families.length }}</span></h2>
+            <div class="group">
+              <div v-for="fam in families" :key="fam.f.id" class="fam">
+                <ItemCard
+                  :item="fam.f"
+                  :by-id="byId"
+                  :project-items="items"
+                  :highlight="fam.f.id === highlightId"
+                  @changed="refresh"
+                />
+                <button
+                  class="fam-bar mono"
+                  :aria-expanded="!isFolded(fam.f)"
+                  :disabled="!fam.kids.length"
+                  :title="isFolded(fam.f) ? 'Show tasks' : 'Hide tasks'"
+                  @click="toggleFold(fam.f)"
+                >
+                  <span class="chev" :class="{ open: !isFolded(fam.f) }">▸</span>
+                  <span>{{ fam.all }} item{{ fam.all === 1 ? "" : "s" }}<template v-if="fam.kids.length !== fam.all"> · {{ fam.kids.length }} shown</template></span>
+                  <ProgressBar class="fam-pb" :total="fam.total" :done="fam.done" :wip="fam.wip" :blocked="fam.blocked" />
+                  <span>{{ fam.done }}/{{ fam.total }} done</span>
+                  <span v-if="fam.blocked" class="c-red">{{ fam.blocked }} blocked</span>
+                </button>
+                <div v-if="!isFolded(fam.f) && fam.kids.length" class="kids">
+                  <ItemCard
+                    v-for="i in fam.kids"
+                    :key="i.id"
+                    :item="i"
+                    :by-id="byId"
+                    :project-items="items"
+                    :highlight="i.id === highlightId"
+                    nested
+                    @changed="refresh"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+          <section v-for="s in looseSections" :key="s.title" class="bucket">
             <h2 class="sec-h">{{ s.title }} <span class="n">{{ s.list.length }}</span></h2>
             <div class="group">
               <ItemCard
@@ -794,9 +897,9 @@ async function copyBrief() {
           </section>
           <div v-if="!items.length" class="empty-state">
             <strong>No items yet.</strong>
-            <span class="muted">Add one above, or paste rough notes into the box on the right.</span>
+            <span class="muted">Add one above{{ railOpen ? ", or paste rough notes into the box on the right" : "" }}.</span>
           </div>
-          <div v-else-if="!sections.length" class="empty-state">
+          <div v-else-if="!sections.length && !families.length" class="empty-state">
             <strong>Nothing matches.</strong>
             <span class="muted">Try another filter or clear the search.</span>
             <button class="btn btn-xs" @click="(filter = 'all'), (search = '')">Reset filters</button>
@@ -806,7 +909,7 @@ async function copyBrief() {
     </main>
 
     <!-- ===== Right ===== -->
-    <aside v-if="!onOverview && active" class="col right">
+    <aside v-if="!onOverview && active && railOpen" class="col right">
       <DraftStudio
         :slug="active.slug"
         :project-name="active.name || active.slug"
@@ -934,6 +1037,19 @@ async function copyBrief() {
 .bucket .sec-h { margin: 22px 0 8px; }
 .empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 22px; border: 1px dashed var(--line-hi); border-radius: 14px; padding: 22px; }
 
+/* Feature families: the feature card, a fold bar with progress, then its items indented. */
+.fam + .fam { border-top: 1px solid var(--line); }
+.fam-bar {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 16px 8px 36px;
+  background: none; border: none; color: var(--faint); font-size: 12px; cursor: pointer; text-align: left;
+}
+.fam-bar:hover:not(:disabled) { color: var(--text); }
+.fam-bar:disabled { cursor: default; }
+.fam-pb { width: 120px; flex: none; }
+.chev { display: inline-block; transition: transform 0.12s; }
+.chev.open { transform: rotate(90deg); }
+.kids { border-top: 1px solid var(--line); background: var(--bg); }
+.group-chk { white-space: nowrap; font-size: 13px; color: var(--muted); }
 .skeletons { margin-top: 22px; }
 .skel { height: 62px; background: linear-gradient(90deg, var(--panel) 0%, var(--card) 50%, var(--panel) 100%) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }
 .skel + .skel { border-top: 1px solid var(--line); }
