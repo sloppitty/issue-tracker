@@ -495,7 +495,7 @@ const sections = computed(() => {
 // section. Features with nothing under them stay in the status sections.
 const groupByFeature = ref(store.get("trk.groupByFeature") !== "off");
 watch(groupByFeature, (on) => store.set("trk.groupByFeature", on ? "on" : "off"));
-/** Folded features. A closed feature starts folded; toggling records the choice for this session. */
+/** Folded features. A closed feature starts folded unless a filter or search is narrowing the list. */
 const collapsed = ref(new Set<number>());
 const expandedClosed = ref(new Set<number>());
 const STATUS_RANK: Record<Status, number> = { blocked: 0, wip: 1, review: 2, todo: 3, done: 4, discarded: 5 };
@@ -509,11 +509,16 @@ const families = computed(() => {
   const shown = new Set(visible.value.map((i) => i.id));
   return items.value
     .filter((f) => f.item_type === "feature" && children.value.get(f.id)?.length)
-    .map((f) => ({ f, kids: (children.value.get(f.id) ?? []).filter((k) => shown.has(k.id)).sort(byStatus), all: children.value.get(f.id)!.length }))
+    .map((f) => {
+      const own = children.value.get(f.id)!.filter((k) => !isFamily(k));
+      return { f, kids: own.filter((k) => shown.has(k.id)).sort(byStatus), all: own.length };
+    })
     .filter(({ f, kids }) => kids.length || shown.has(f.id))
     .sort((a, b) => byStatus(a.f, b.f))
-    .map((x) => ({ ...x, ...progress(x.f.id), blockedKids: x.kids.filter((k) => k.status === "blocked").length }));
+    .map((x) => ({ ...x, ...progress(x.f.id) }));
 });
+/** A feature with children heads its own family, so it is not also listed under its parent. */
+const isFamily = (i: ItemDto) => i.item_type === "feature" && !!children.value.get(i.id)?.length;
 const nestedIds = computed(() => new Set(families.value.flatMap(({ f, kids }) => [f.id, ...kids.map((k) => k.id)])));
 /** Status sections, minus anything already listed under a feature. */
 const looseSections = computed(() =>
@@ -521,11 +526,12 @@ const looseSections = computed(() =>
     .map((s) => ({ ...s, list: s.list.filter((i) => !nestedIds.value.has(i.id)) }))
     .filter((s) => s.list.length),
 );
+const closedStartsFolded = (f: ItemDto) => isClosed(f.status) && filter.value === "all" && !search.value.trim();
 function isFolded(f: ItemDto) {
-  return isClosed(f.status) ? !expandedClosed.value.has(f.id) : collapsed.value.has(f.id);
+  return closedStartsFolded(f) ? !expandedClosed.value.has(f.id) : collapsed.value.has(f.id);
 }
 function toggleFold(f: ItemDto) {
-  const set = isClosed(f.status) ? expandedClosed.value : collapsed.value;
+  const set = closedStartsFolded(f) ? expandedClosed.value : collapsed.value;
   if (!set.delete(f.id)) set.add(f.id);
 }
 
@@ -850,6 +856,7 @@ async function copyBrief() {
                 <button
                   class="fam-bar mono"
                   :aria-expanded="!isFolded(fam.f)"
+                  :disabled="!fam.kids.length"
                   :title="isFolded(fam.f) ? 'Show tasks' : 'Hide tasks'"
                   @click="toggleFold(fam.f)"
                 >
@@ -857,7 +864,7 @@ async function copyBrief() {
                   <span>{{ fam.all }} item{{ fam.all === 1 ? "" : "s" }}<template v-if="fam.kids.length !== fam.all"> · {{ fam.kids.length }} shown</template></span>
                   <ProgressBar class="fam-pb" :total="fam.total" :done="fam.done" :wip="fam.wip" :blocked="fam.blocked" />
                   <span>{{ fam.done }}/{{ fam.total }} done</span>
-                  <span v-if="fam.blockedKids" class="c-red">{{ fam.blockedKids }} blocked</span>
+                  <span v-if="fam.blocked" class="c-red">{{ fam.blocked }} blocked</span>
                 </button>
                 <div v-if="!isFolded(fam.f) && fam.kids.length" class="kids">
                   <ItemCard
@@ -1036,7 +1043,8 @@ async function copyBrief() {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 16px 8px 36px;
   background: none; border: none; color: var(--faint); font-size: 12px; cursor: pointer; text-align: left;
 }
-.fam-bar:hover { color: var(--text); }
+.fam-bar:hover:not(:disabled) { color: var(--text); }
+.fam-bar:disabled { cursor: default; }
 .fam-pb { width: 120px; flex: none; }
 .chev { display: inline-block; transition: transform 0.12s; }
 .chev.open { transform: rotate(90deg); }
