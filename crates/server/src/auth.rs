@@ -55,14 +55,20 @@ pub async fn require_auth(State(state): State<AppState>, req: Request, next: Nex
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap) -> Json<AuthStatusResponse> {
+    let authenticated = is_authenticated(&state, &headers);
     Json(AuthStatusResponse {
         auth_required: state.token.is_some(),
-        authenticated: is_authenticated(&state, &headers),
+        authenticated,
+        ai_enabled: authenticated && state.ai.enabled(),
     })
 }
 
 async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>) -> Response {
-    let ok = AuthStatusResponse { auth_required: state.token.is_some(), authenticated: true };
+    let ok = AuthStatusResponse {
+        auth_required: state.token.is_some(),
+        authenticated: true,
+        ai_enabled: state.ai.enabled(),
+    };
     match &state.token {
         None => Json(ok).into_response(),
         Some(t) if ct_eq(req.token.as_bytes(), t.as_bytes()) => {

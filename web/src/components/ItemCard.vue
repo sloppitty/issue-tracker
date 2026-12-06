@@ -19,6 +19,8 @@ const props = defineProps<{
   byId: Map<number, ItemDto>;
   projectItems: ItemDto[];
   highlight?: boolean;
+  /** Listed under its feature: indented, one-line, no "under #id". */
+  nested?: boolean;
 }>();
 const emit = defineEmits<{ changed: [] }>();
 
@@ -202,7 +204,7 @@ function toggleCard(ev: MouseEvent) {
 </script>
 
 <template>
-  <div ref="root" class="it" :class="[item.status, `type-${item.item_type}`, { busy, flash, open: expanded }]" :data-item-id="item.id" @click="toggleCard">
+  <div ref="root" class="it" :class="[item.status, `type-${item.item_type}`, { busy, flash, nested, open: expanded }]" :data-item-id="item.id" @click="toggleCard">
     <span class="dot" :class="dot"></span>
 
     <div class="main">
@@ -214,7 +216,7 @@ function toggleCard(ev: MouseEvent) {
       <div class="sub mono">
         <TypeChip :type="item.item_type" :quiet="item.status === 'done'" />
         <span>#{{ item.id }}</span>
-        <span v-if="parent">under #{{ parent.id }}</span>
+        <span v-if="parent && !nested">under #{{ parent.id }}</span>
         <span v-for="l in item.links" :key="`${l.relation}-${l.to_id}`">
           {{ l.relation === "blocks" ? "blocks" : "relates to" }} #{{ l.to_id }}
         </span>
@@ -329,6 +331,8 @@ function toggleCard(ev: MouseEvent) {
 .it.discarded { opacity: 0.7; }
 .why { color: var(--red); font-size: 13px; margin-top: 3px; white-space: pre-wrap; }
 .body { color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 3px; white-space: pre-wrap; }
+.it.nested { padding-left: 36px; padding-top: 9px; padding-bottom: 9px; }
+.it.nested:not(.open) .body { display: none; }
 .it:not(.open) .body { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sub { font-size: 12px; color: var(--faint); margin-top: 3px; }
 .sub > span + span::before { content: " · "; color: var(--faint); }

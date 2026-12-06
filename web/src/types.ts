@@ -12,6 +12,8 @@ export const PRIORITIES: Priority[] = ["p1", "p2", "p3"];
 export interface AuthStatusResponse {
   auth_required: boolean;
   authenticated: boolean;
+  /** Server has an AI endpoint; decides whether the right rail starts open. */
+  ai_enabled?: boolean;
 }
 
 export interface ProjectStats {

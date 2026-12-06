@@ -126,6 +126,9 @@ pub struct SummaryRefreshResponse {
 pub struct AuthStatusResponse {
     pub auth_required: bool,
     pub authenticated: bool,
+    /// Server has an AI endpoint configured. Only reported to authenticated callers.
+    #[serde(default)]
+    pub ai_enabled: bool,
 }
 
 // ---------- requests ----------
