@@ -21,6 +21,7 @@ import ProjectRail from "./components/ProjectRail.vue";
 import ItemCard from "./components/ItemCard.vue";
 import DraftStudio from "./components/DraftStudio.vue";
 import OverviewPanel from "./components/OverviewPanel.vue";
+import SettingsPanel from "./components/SettingsPanel.vue";
 import ProgressBar from "./components/ProgressBar.vue";
 import RepoLink from "./components/RepoLink.vue";
 
@@ -88,10 +89,11 @@ function toggleRail() {
 }
 
 // ---------- view: fleet overview vs. a single project ----------
-type View = "overview" | "project";
+type View = "overview" | "project" | "settings";
 const view = ref<View>(store.get("trk.view") === "project" ? "project" : "overview");
 watch(view, (v) => store.set("trk.view", v));
-const onOverview = computed(() => view.value === "overview" || !active.value);
+const onSettings = computed(() => view.value === "settings");
+const onOverview = computed(() => !onSettings.value && (view.value === "overview" || !active.value));
 const overviewStamp = ref(0);
 const rail = ref<InstanceType<typeof ProjectRail>>();
 
@@ -126,7 +128,7 @@ function settleHighlight() {
   highlightTimer = setTimeout(() => (highlightId.value = null), 2600);
 }
 
-// "g o" → overview, "g p" → last project. Ignored while typing.
+// "g o" → overview, "g p" → last project, "g s" → settings. Ignored while typing.
 let gPressed = 0;
 function onKey(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
@@ -135,6 +137,7 @@ function onKey(e: KeyboardEvent) {
   if (Date.now() - gPressed > 900) return;
   gPressed = 0;
   if (e.key === "o") showOverview();
+  else if (e.key === "s") view.value = "settings";
   else if (e.key === "p" && active.value) view.value = "project";
 }
 onMounted(() => window.addEventListener("keydown", onKey));
@@ -674,22 +677,28 @@ async function copyBrief() {
 
   <LoginGate v-else-if="showGate" @unlocked="auth.authenticated = true" />
 
-  <div v-else class="app" :class="{ 'is-overview': onOverview, 'no-rail': !railOpen }">
+  <div v-else class="app" :class="{ 'is-overview': onOverview || onSettings, 'no-rail': !railOpen }">
     <ProjectRail
       ref="rail"
       :projects="projects"
       :active-slug="activeSlug"
       :overview="onOverview"
       :show-lock="auth.required && auth.authenticated"
+      :settings="onSettings"
       :loading="loadingProjects"
       @select="openProject($event)"
       @overview="showOverview"
+      @settings="view = 'settings'"
       @created="onProjectCreated"
       @lock="lock"
     />
 
+    <main v-if="onSettings" class="col mid">
+      <SettingsPanel />
+    </main>
+
     <!-- ===== Overview (spans center + right) ===== -->
-    <main v-if="onOverview" class="col mid">
+    <main v-else-if="onOverview" class="col mid">
       <OverviewPanel
         :projects="projects"
         :stamp="overviewStamp"
@@ -975,7 +984,7 @@ async function copyBrief() {
     </main>
 
     <!-- ===== Right ===== -->
-    <aside v-if="!onOverview && active && railOpen" class="col right">
+    <aside v-if="!onOverview && !onSettings && active && railOpen" class="col right">
       <DraftStudio
         :slug="active.slug"
         :project-name="active.name || active.slug"

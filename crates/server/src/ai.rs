@@ -2,45 +2,70 @@
 
 use serde_json::{json, Value};
 use shared::{DraftProposal, ProjectDto};
-use std::time::Duration;
+use std::{sync::RwLock, time::Duration};
+
+/// Everything the AI client reads per request. Swapped in place when settings change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiConfig {
+    pub enabled: bool,
+    pub base_url: Option<String>,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub temperature: f64,
+    pub timeout: Duration,
+    /// Quiet period after a change before the project summary is regenerated.
+    pub summary_delay: Duration,
+}
 
 pub struct AiClient {
-    base_url: Option<String>,
-    model: String,
-    api_key: Option<String>,
+    cfg: RwLock<AiConfig>,
     http: reqwest::Client,
 }
 
 impl AiClient {
-    pub fn new(base_url: Option<String>, model: String, api_key: Option<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(90))
-            .build()
-            .expect("http client");
-        Self {
-            base_url: base_url.map(|u| u.trim_end_matches('/').to_string()),
-            model,
-            api_key,
-            http,
-        }
+    pub fn new(cfg: AiConfig) -> Self {
+        Self { cfg: RwLock::new(normalize(cfg)), http: reqwest::Client::new() }
+    }
+
+    pub fn config(&self) -> AiConfig {
+        self.cfg.read().unwrap().clone()
+    }
+
+    pub fn set(&self, cfg: AiConfig) {
+        *self.cfg.write().unwrap() = normalize(cfg);
     }
 
     pub fn enabled(&self) -> bool {
-        self.base_url.is_some()
+        let c = self.cfg.read().unwrap();
+        c.enabled && c.base_url.is_some()
+    }
+
+    pub fn summary_delay(&self) -> Duration {
+        self.cfg.read().unwrap().summary_delay
     }
 
     /// Single-turn chat completion; returns the assistant message content.
     pub async fn chat(&self, system: &str, user: &str) -> Result<String, String> {
-        let base = self.base_url.as_deref().ok_or("AI_BASE_URL not configured")?;
-        let mut req = self.http.post(format!("{base}/chat/completions")).json(&json!({
-            "model": self.model,
-            "temperature": 0.2,
+        let cfg = self.config();
+        if !cfg.enabled {
+            return Err("AI is turned off in settings".into());
+        }
+        self.chat_with(&cfg, system, user).await
+    }
+
+    /// Like [`chat`](Self::chat) but against `cfg`, so settings can be tested before saving.
+    pub async fn chat_with(&self, cfg: &AiConfig, system: &str, user: &str) -> Result<String, String> {
+        let cfg = normalize(cfg.clone());
+        let base = cfg.base_url.as_deref().ok_or("AI base URL not configured")?;
+        let mut req = self.http.post(format!("{base}/chat/completions")).timeout(cfg.timeout).json(&json!({
+            "model": cfg.model,
+            "temperature": cfg.temperature,
             "messages": [
                 { "role": "system", "content": system },
                 { "role": "user", "content": user },
             ],
         }));
-        if let Some(key) = &self.api_key {
+        if let Some(key) = &cfg.api_key {
             req = req.bearer_auth(key);
         }
         let res = req.send().await.map_err(|e| format!("AI request failed: {e}"))?;
@@ -54,6 +79,36 @@ impl AiClient {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "AI response had no content".into())
     }
+
+    /// Model ids the endpoint lists at `GET {base}/models` (OpenAI, Ollama, LM Studio, vLLM...).
+    pub async fn models(&self, cfg: &AiConfig) -> Result<Vec<String>, String> {
+        let cfg = normalize(cfg.clone());
+        let base = cfg.base_url.as_deref().ok_or("AI base URL not configured")?;
+        let mut req = self.http.get(format!("{base}/models")).timeout(Duration::from_secs(15));
+        if let Some(key) = &cfg.api_key {
+            req = req.bearer_auth(key);
+        }
+        let res = req.send().await.map_err(|e| format!("AI request failed: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("AI returned HTTP {}", res.status()));
+        }
+        let body: Value = res.json().await.map_err(|e| format!("AI response invalid: {e}"))?;
+        let mut ids: Vec<String> = body["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["id"].as_str().map(String::from))
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+}
+
+/// Trims the trailing slash and treats blank strings as unset.
+fn normalize(mut cfg: AiConfig) -> AiConfig {
+    cfg.base_url = cfg.base_url.map(|u| u.trim().trim_end_matches('/').to_string()).filter(|u| !u.is_empty());
+    cfg.api_key = cfg.api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    cfg
 }
 
 pub const SUMMARY_PROMPT: &str = "You summarize software project status for engineers and LLM agents. \

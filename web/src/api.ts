@@ -1,5 +1,7 @@
 import { reactive } from "vue";
 import type {
+  AiProbe,
+  AiTestResponse,
   AuthStatusResponse,
   BriefResponse,
   DraftResponse,
@@ -12,6 +14,7 @@ import type {
   ProjectDto,
   ProjectPatch,
   Relation,
+  SettingsResponse,
   SummaryRefreshResponse,
 } from "./types";
 
@@ -94,6 +97,12 @@ export const api = {
     req<ItemLinkDto>("POST", `/items/${id}/links`, { to_id, relation }),
   removeLink: (id: number, to_id: number, relation: Relation) =>
     req<void>("DELETE", `/items/${id}/links/${to_id}/${relation}`),
+
+  settings: () => req<SettingsResponse>("GET", "/settings"),
+  /** `null` drops the saved value so the env var (or default) applies again. */
+  saveSettings: (patch: Record<string, string | null>) => req<SettingsResponse>("PUT", "/settings", patch),
+  testAi: (p: AiProbe) => req<AiTestResponse>("POST", "/settings/ai/test", p),
+  aiModels: (p: AiProbe) => req<string[]>("POST", "/settings/ai/models", p),
 };
 
 /** "3m ago" style relative time; falls back to the raw string if unparsable. */

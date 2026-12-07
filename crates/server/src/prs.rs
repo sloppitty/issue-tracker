@@ -11,21 +11,42 @@ use serde_json::Value;
 use shared::{default_next_version, is_closed, is_newer_version, parse_github_pr};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use tokio::sync::Notify;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct GitHub {
     http: reqwest::Client,
-    token: Option<String>,
-    /// How often open items' PRs are checked.
-    pub interval: Duration,
-    /// How often release tags are synced. Releases change rarely, so this is much slower.
-    pub release_interval: Duration,
+    cfg: Mutex<GitHubConfig>,
+    /// Wakes the poll loop so new intervals take effect without waiting out the old ones.
+    reconfigured: Notify,
     /// Path -> (ETag, the one field we read from the last 200 response).
     etags: Mutex<HashMap<String, (String, Value)>>,
     /// PR URLs known to be merged. Merging can't be undone, so these are never fetched again.
     merged: Mutex<HashSet<String>>,
     /// Set when GitHub reports the rate limit spent; no requests go out before it.
     paused_until: Mutex<Option<Instant>>,
+    /// (remaining, limit) from the last response's rate-limit headers.
+    rate: Mutex<Option<(u64, u64)>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitHubConfig {
+    pub token: Option<String>,
+    /// How often open items' PRs are checked.
+    pub interval: Duration,
+    /// How often release tags are synced. Releases change rarely, so this is much slower.
+    pub release_interval: Duration,
+}
+
+/// Floors that keep a typo from hammering the API.
+pub const MIN_PR_POLL_SECS: u64 = 60;
+pub const MIN_RELEASE_POLL_SECS: u64 = 300;
+
+fn clamp(mut cfg: GitHubConfig) -> GitHubConfig {
+    cfg.token = cfg.token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    cfg.interval = cfg.interval.max(Duration::from_secs(MIN_PR_POLL_SECS));
+    cfg.release_interval = cfg.release_interval.max(Duration::from_secs(MIN_RELEASE_POLL_SECS));
+    cfg
 }
 
 enum Fetch {
@@ -35,7 +56,7 @@ enum Fetch {
 }
 
 impl GitHub {
-    pub fn new(token: Option<String>, interval_secs: u64, release_interval_secs: u64) -> Self {
+    pub fn new(cfg: GitHubConfig) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .user_agent("trk-server")
@@ -43,17 +64,41 @@ impl GitHub {
             .expect("build http client");
         Self {
             http,
-            token,
-            interval: Duration::from_secs(interval_secs.max(60)),
-            release_interval: Duration::from_secs(release_interval_secs.max(300)),
+            cfg: Mutex::new(clamp(cfg)),
+            reconfigured: Notify::new(),
             etags: Mutex::default(),
             merged: Mutex::default(),
             paused_until: Mutex::default(),
+            rate: Mutex::default(),
         }
     }
 
+    pub fn config(&self) -> GitHubConfig {
+        self.cfg.lock().unwrap().clone()
+    }
+
+    /// Applies new settings. A changed token gets a fresh rate-limit budget, so the pause is lifted.
+    pub fn set(&self, cfg: GitHubConfig) {
+        let cfg = clamp(cfg);
+        let mut cur = self.cfg.lock().unwrap();
+        if *cur == cfg {
+            return;
+        }
+        if cur.token != cfg.token {
+            *self.paused_until.lock().unwrap() = None;
+            *self.rate.lock().unwrap() = None;
+        }
+        *cur = cfg;
+        self.reconfigured.notify_one();
+    }
+
     pub fn has_token(&self) -> bool {
-        self.token.is_some()
+        self.cfg.lock().unwrap().token.is_some()
+    }
+
+    /// (remaining, limit) as of the last GitHub response, if any went out yet.
+    pub fn rate(&self) -> Option<(u64, u64)> {
+        *self.rate.lock().unwrap()
     }
 
     /// GETs `path` and returns `field` of the JSON body, revalidating a cached copy when we have one.
@@ -66,7 +111,7 @@ impl GitHub {
             .http
             .get(format!("https://api.github.com/{path}"))
             .header(header::ACCEPT, "application/vnd.github+json");
-        if let Some(t) = &self.token {
+        if let Some(t) = self.config().token {
             req = req.bearer_auth(t);
         }
         if let Some((etag, _)) = &cached {
@@ -79,6 +124,10 @@ impl GitHub {
                 return Fetch::Failed;
             }
         };
+        let header_num = |k: &str| res.headers().get(k)?.to_str().ok()?.parse::<u64>().ok();
+        if let (Some(left), Some(limit)) = (header_num("x-ratelimit-remaining"), header_num("x-ratelimit-limit")) {
+            *self.rate.lock().unwrap() = Some((left, limit));
+        }
         match res.status() {
             StatusCode::NOT_MODIFIED => cached.map_or(Fetch::Failed, |(_, v)| Fetch::Found(v)),
             StatusCode::NOT_FOUND => Fetch::NotFound,
@@ -94,7 +143,7 @@ impl GitHub {
             s => {
                 if let Some(wait) = rate_limit_wait(s, res.headers()) {
                     *self.paused_until.lock().unwrap() = Some(Instant::now() + wait);
-                    let hint = if self.token.is_some() { "" } else { " (no GITHUB_TOKEN set: limit is 60/hour)" };
+                    let hint = if self.has_token() { "" } else { " (no GitHub token set: limit is 60/hour)" };
                     eprintln!("GitHub rate limit hit{hint}; pausing checks for {}s", wait.as_secs());
                 } else {
                     // GitHub's message says why, e.g. a token that isn't allowed on this repo or org.
@@ -162,18 +211,24 @@ fn rate_limit_wait(status: StatusCode, h: &header::HeaderMap) -> Option<Duration
 }
 
 /// Runs forever: checks open items with PR links every `interval`, syncs project versions
-/// every `release_interval`.
+/// every `release_interval`. Both run once at startup; interval changes apply right away.
 pub async fn run(st: AppState) {
-    let mut prs = tokio::time::interval(st.github.interval);
-    let mut releases = tokio::time::interval(st.github.release_interval);
-    for t in [&mut prs, &mut releases] {
-        t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    }
+    use tokio::time::{sleep_until, Instant};
+    let (mut last_prs, mut last_releases): (Option<Instant>, Option<Instant>) = (None, None);
+    let due = |last: Option<Instant>, every: Duration| last.map_or_else(Instant::now, |t| t + every);
     let mut shutdown = st.shutdown.clone();
     loop {
+        let cfg = st.github.config();
         tokio::select! {
-            _ = prs.tick() => check(&st, None).await,
-            _ = releases.tick() => sync_versions(&st, None).await,
+            _ = sleep_until(due(last_prs, cfg.interval)) => {
+                check(&st, None).await;
+                last_prs = Some(Instant::now());
+            }
+            _ = sleep_until(due(last_releases, cfg.release_interval)) => {
+                sync_versions(&st, None).await;
+                last_releases = Some(Instant::now());
+            }
+            _ = st.github.reconfigured.notified() => {}
             _ = shutdown.changed() => return,
         }
     }
