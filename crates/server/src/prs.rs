@@ -1,5 +1,5 @@
 //! Talks to GitHub: closes items once their linked PRs merge, and keeps each project's
-//! version in step with its repo's latest release.
+//! version in step with its repo's latest release, marking what each new release shipped.
 //!
 //! Keeps its request count low: answers are revalidated with ETags (a 304 is free against the
 //! rate limit when authenticated), merged PRs are remembered and never asked about again, and
@@ -8,7 +8,7 @@
 use crate::AppState;
 use reqwest::{header, StatusCode};
 use serde_json::Value;
-use shared::{default_next_version, is_closed, parse_github_pr};
+use shared::{default_next_version, is_closed, is_newer_version, parse_github_pr};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -247,7 +247,13 @@ pub async fn sync_versions(st: &AppState, only: Option<&str>) {
         let Some(tag) = st.github.latest_release(repo.trim_start_matches("github.com/")).await else {
             continue;
         };
-        if tag == version {
+        // Only move forward: `trk release` may have set the version before GitHub publishes it.
+        if !is_newer_version(&tag, &version) {
+            continue;
+        }
+        // A new release ships everything on main.
+        if let Err(e) = crate::api::record_release(&st.db, &slug, &tag, "github", "server", "").await {
+            eprintln!("recording release {tag} for {slug} failed: {e}");
             continue;
         }
         let next = default_next_version(&tag, Some(&next)).unwrap_or(next);

@@ -133,7 +133,11 @@ enum Cmd {
     Unlink { from: i64, to: i64, #[arg(default_value = "blocks")] relation: String },
     /// Delete an item
     Rm { id: i64 },
-    /// Set project version
+    /// Record a release: items done on main move into <tag>, and the version moves to it
+    Release { tag: String },
+    /// Mark a done item as shipped in <tag>, or `main` to put it back as unreleased
+    Ship { id: i64, tag: String },
+    /// Set project version (a newer version also records a release, like `trk release`)
     Version {
         ver: String,
         #[arg(long)]
@@ -396,6 +400,24 @@ fn run(cli: Cli) -> Result<()> {
             ctx.client.delete(&format!("/items/{id}"))?;
             println!("ok deleted #{id}");
         }
+        Cmd::Release { tag } => {
+            let slug = ctx.slug()?;
+            let (machine, model) = ctx.worker()?;
+            let req = ReleaseRequest {
+                tag,
+                agent: Some(ctx.g.agent.clone()),
+                machine: Some(machine),
+                model: Some(model),
+            };
+            let r: ReleaseResponse = ctx.call(Method::POST, &format!("/projects/{slug}/release"), Some(&req), &[])?;
+            let ids: Vec<String> = r.shipped.iter().map(|i| format!("#{i}")).collect();
+            ctx.ok(format!("ok {} {}: {} shipped {}", r.project.slug, req.tag, ids.len(), ids.join(" ")).trim_end());
+        }
+        Cmd::Ship { id, tag } => {
+            let tag = if tag == "main" { String::new() } else { tag };
+            let item = ctx.patch_item(id, UpdateItem { released_in: Some(tag), ..Default::default() })?;
+            ctx.ok(format!("ok #{} {}", item.id, item.released_in.as_deref().unwrap_or("main")));
+        }
         Cmd::Version { ver, next } => {
             let slug = ctx.slug()?;
             let p = ctx.patch_project(&slug, &UpdateProject { version: Some(ver), next_version: next, ..Default::default() })?;
@@ -610,6 +632,9 @@ mod tests {
             parse(&["version", "v1.0.0", "--next", "v1.1.0"]).cmd,
             Cmd::Version { ver: "v1.0.0".into(), next: Some("v1.1.0".into()) }
         );
+        assert_eq!(parse(&["release", "v0.6.0"]).cmd, Cmd::Release { tag: "v0.6.0".into() });
+        assert_eq!(parse(&["ship", "50", "main"]).cmd, Cmd::Ship { id: 50, tag: "main".into() });
+        assert!(Cli::try_parse_from(["trk", "ship", "50"]).is_err());
         assert_eq!(parse(&["focus", "--clear"]).cmd, Cmd::Focus { text: None, clear: true });
         assert!(Cli::try_parse_from(["trk", "focus", "x", "--clear"]).is_err());
         assert_eq!(

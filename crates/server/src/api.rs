@@ -20,6 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/projects/{slug}/items", get(list_items).post(create_item))
         .route("/projects/{slug}/summary/refresh", post(refresh_summary_handler))
         .route("/projects/{slug}/draft", post(draft))
+        .route("/projects/{slug}/release", post(release_handler))
         .route("/brief", get(brief_lookup))
         .route("/items/{id}", get(get_item).patch(update_item).delete(delete_item))
         .route("/items/{id}/promote", post(promote_item))
@@ -96,6 +97,8 @@ struct ItemRow {
     machine: String,
     model: String,
     pr_urls: Vec<String>,
+    done_at: Option<DateTime<Utc>>,
+    released_in: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -144,6 +147,8 @@ impl From<ItemRow> for ItemDto {
             links: vec![],
             events: vec![],
             pr_urls: r.pr_urls,
+            done_at: r.done_at,
+            released_in: r.released_in,
         }
     }
 }
@@ -196,7 +201,7 @@ fn project_dto(r: ProjectRow, items: &[ItemDto], last_event: Option<(DateTime<Ut
 const PROJECT_COLS: &str =
     "slug, name, repo, host, version, next_version, focus, summary, created_at, updated_at";
 const ITEM_COLS: &str =
-    "id, project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model, pr_urls, created_at, updated_at";
+    "id, project_slug, item_type, status, priority, parent_id, title, body, agent, machine, model, pr_urls, done_at, released_in, created_at, updated_at";
 
 #[derive(Deserialize, Default)]
 struct ItemFilter {
@@ -381,6 +386,10 @@ async fn update_project(
     .bind(req.summary)
     .execute(&st.db)
     .await?;
+    if let Some(v) = req.version.as_deref().filter(|v| is_newer_version(v, &old_version)) {
+        // `trk version` after a release ships whatever was on main, as `trk release` would.
+        record_release(&st.db, &slug, v.trim(), "human", "", "").await?;
+    }
     st.notify(&slug);
     if req.version.is_some_and(|v| v != old_version) {
         schedule_refresh(&st, &slug).await;
@@ -551,12 +560,16 @@ async fn update_item(
     let actor = req.agent.as_deref().unwrap_or("human");
     let (machine, model) = require_worker(actor, req.machine.as_deref(), req.model.as_deref())?;
     let mut pr_urls = req.pr_urls.map(|urls| clean_pr_urls(&urls)).transpose()?;
+    let release = req.released_in.as_deref().map(str::trim);
     let mut tx = st.db.begin().await?;
-    let (old_status, slug, old_prs): (String, String, Vec<String>) =
-        sqlx::query_as("SELECT status, project_slug, pr_urls FROM items WHERE id = $1 FOR UPDATE")
+    let (old_status, slug, old_prs, old_release): (String, String, Vec<String>, Option<String>) =
+        sqlx::query_as("SELECT status, project_slug, pr_urls, released_in FROM items WHERE id = $1 FOR UPDATE")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
+    if release.is_some() && req.status.as_deref().unwrap_or(&old_status) != "done" {
+        return Err(bad_request("only done items can be marked as released"));
+    }
     // `trk set <id> review "<PR url>"`: the note is where agents put the PR, so watch it.
     if req.status.as_deref() == Some("review") && pr_urls.is_none() {
         let found = req.note.as_deref().map(find_github_prs).unwrap_or_default();
@@ -571,7 +584,9 @@ async fn update_item(
            priority = COALESCE($4, priority),
            parent_id = CASE WHEN $5 THEN NULL ELSE COALESCE($6, parent_id) END,
            title = COALESCE($7, title), body = COALESCE($8, body), agent = $9,
-           machine = $10, model = $11, pr_urls = COALESCE($12, pr_urls), updated_at = now()
+           machine = $10, model = $11, pr_urls = COALESCE($12, pr_urls),
+           released_in = CASE WHEN $13::text IS NULL THEN released_in ELSE NULLIF($13, '') END,
+           updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -586,6 +601,7 @@ async fn update_item(
     .bind(&machine)
     .bind(&model)
     .bind(&pr_urls)
+    .bind(release)
     .execute(&mut *tx)
     .await?;
 
@@ -597,6 +613,9 @@ async fn update_item(
     // The note goes right after the status event: the dashboard reads a blocked reason from there.
     if let Some(n) = req.note.filter(|n| !n.trim().is_empty()) {
         events.push(n);
+    }
+    if let Some(r) = release.filter(|r| old_release.as_deref().unwrap_or("") != *r) {
+        events.push(if r.is_empty() { "moved back to main (unreleased)".into() } else { format!("shipped in {r}") });
     }
     let prs_added = pr_urls.as_ref().is_some_and(|new| new.iter().any(|u| !old_prs.contains(u)));
     if let Some(new) = pr_urls.as_ref().filter(|new| **new != old_prs) {
@@ -790,6 +809,75 @@ async fn delete_link(
     }
     st.notify(&slug);
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- releases ----------
+
+/// Marks every item on main as shipped in `tag` and logs it on each. Returns their ids.
+pub(crate) async fn record_release(
+    db: &PgPool,
+    slug: &str,
+    tag: &str,
+    actor: &str,
+    machine: &str,
+    model: &str,
+) -> sqlx::Result<Vec<i64>> {
+    let mut tx = db.begin().await?;
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "UPDATE items SET released_in = $2
+         WHERE project_slug = $1 AND status = 'done' AND done_at IS NOT NULL AND released_in IS NULL
+         RETURNING id",
+    )
+    .bind(slug)
+    .bind(tag)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO events (item_id, actor, machine, model, body)
+         SELECT unnest($1::bigint[]), $2, $3, $4, $5",
+    )
+    .bind(&ids)
+    .bind(actor)
+    .bind(machine)
+    .bind(model)
+    .bind(format!("shipped in {tag}"))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+
+async fn release_handler(
+    State(st): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<ReleaseRequest>,
+) -> ApiResult<Json<ReleaseResponse>> {
+    let tag = req.tag.trim();
+    if tag.is_empty() || tag.chars().any(char::is_whitespace) {
+        return Err(bad_request("tag must be a single word, like v1.2.0"));
+    }
+    let actor = req.agent.as_deref().unwrap_or("human");
+    let (machine, model) = require_worker(actor, req.machine.as_deref(), req.model.as_deref())?;
+    let (version, next): (String, String) =
+        sqlx::query_as("SELECT version, next_version FROM projects WHERE slug = $1")
+            .bind(&slug)
+            .fetch_one(&st.db)
+            .await?;
+    let shipped = record_release(&st.db, &slug, tag, actor, &machine, &model).await?;
+    if is_newer_version(tag, &version) {
+        let next = default_next_version(tag, Some(&next)).unwrap_or(next);
+        sqlx::query("UPDATE projects SET version = $2, next_version = $3, updated_at = now() WHERE slug = $1")
+            .bind(&slug)
+            .bind(tag)
+            .bind(next)
+            .execute(&st.db)
+            .await?;
+    }
+    st.notify(&slug);
+    if !shipped.is_empty() {
+        schedule_refresh(&st, &slug).await;
+    }
+    Ok(Json(ReleaseResponse { project: load_project(&st.db, &slug).await?.0, shipped }))
 }
 
 /// Validates and canonicalizes PR links. GitHub only: that is the host the watcher can ask.
