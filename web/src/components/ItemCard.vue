@@ -221,8 +221,11 @@ function toggleCard(ev: MouseEvent) {
           {{ l.relation === "blocks" ? "blocks" : "relates to" }} #{{ l.to_id }}
         </span>
         <span v-if="blockedBy.length" class="c-red">blocked by {{ blockedBy.map((b) => `#${b.id}`).join(" ") }}</span>
-        <a v-for="u in item.pr_urls" :key="u" class="pr" :href="u" target="_blank" rel="noopener" @click.stop>{{ prLabel(u) }}</a>
         <span v-if="item.events.length">{{ item.events.length }} note{{ item.events.length === 1 ? "" : "s" }}</span>
+      </div>
+      <div v-if="item.pr_urls.length" class="prs mono">
+        <span class="prs-h">PRs</span>
+        <a v-for="u in item.pr_urls" :key="u" class="pr" :href="u" :title="u" target="_blank" rel="noopener" @click.stop>{{ prLabel(u) }}</a>
       </div>
     </div>
 
@@ -369,7 +372,9 @@ function toggleCard(ev: MouseEvent) {
 .d-foot { margin-top: 14px; display: flex; align-items: center; gap: 8px; }
 .d-foot .grow { flex: 1; }
 .hint { font-weight: 400; color: var(--faint); }
-.pr { color: var(--copper); text-decoration: none; }
+.prs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 12px; margin-top: 4px; }
+.prs-h { color: var(--faint); }
+.pr { color: var(--copper); text-decoration: none; overflow-wrap: anywhere; }
 .pr:hover { text-decoration: underline; }
 .pr-url { color: var(--text); font-size: 12.5px; text-decoration: none; }
 .pr-url:hover { text-decoration: underline; }
