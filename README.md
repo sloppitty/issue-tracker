@@ -116,7 +116,7 @@ Run `trk help` or `trk <command> --help` for every flag. The project is inferred
 | `trk unlink <from> <to> [relation]` | Remove a link between two items |
 | `trk rm <id>` | Delete an item |
 | `trk focus ["<text>"]` | Show, set, or `--clear` the pinned directive printed first in `brief` |
-| `trk version <ver> [--next <ver>]` | Update the project's current and next version (next defaults to +1 minor) |
+| `trk version <ver> [--next <ver>]` | Set the project's version by hand. Projects on GitHub get it from the latest release automatically |
 | `trk rename "<name>"` | Change the project's display name; the slug stays the same |
 | `trk draft ["<text>"] [--save]` | Turn raw notes (arg or stdin) into proposed items |
 

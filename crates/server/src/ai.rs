@@ -67,7 +67,7 @@ Each element: {\"item_type\": \"goal|idea|feature|task|bug\", \"status\": \"todo
 /// Deterministic 2-3 sentence summary from project stats.
 pub fn fallback_summary(p: &ProjectDto) -> String {
     let s = &p.stats;
-    let mut out = format!("{} is at {} heading to {}.", p.name, p.version, p.next_version);
+    let mut out = format!("{} is at {}.", p.name, p.version);
     if s.total == 0 {
         out.push_str(" No work items are tracked yet.");
     } else {
@@ -228,12 +228,12 @@ mod tests {
             last_activity: Utc::now(),
             last_item: String::new(),
         };
-        assert_eq!(fallback_summary(&p), "Demo is at v0.1.0 heading to v0.2.0. No work items are tracked yet.");
+        assert_eq!(fallback_summary(&p), "Demo is at v0.1.0. No work items are tracked yet.");
         p.focus = "auth.".into();
         p.stats = ProjectStats { total: 4, done: 2, wip: 1, blocked: 1, open_bugs: 1, pct: 50, ..Default::default() };
         assert_eq!(
             fallback_summary(&p),
-            "Demo is at v0.1.0 heading to v0.2.0. 2 of 4 items done (50%), 1 in progress, 1 blocked, 1 open bugs. Current focus: auth."
+            "Demo is at v0.1.0. 2 of 4 items done (50%), 1 in progress, 1 blocked, 1 open bugs. Current focus: auth."
         );
     }
 }

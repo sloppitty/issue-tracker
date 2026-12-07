@@ -56,11 +56,11 @@ pub fn item_detail(i: &ItemDto) -> String {
     s
 }
 
-/// `<slug> <version>-><next> wip:<n> bugs:<n> <pct>%[ focus: ...]`
+/// `<slug> <version> wip:<n> bugs:<n> <pct>%[ focus: ...]`
 pub fn project_line(p: &ProjectDto) -> String {
     let mut s = format!(
-        "{} {}->{} wip:{} bugs:{} {}%",
-        p.slug, p.version, p.next_version, p.stats.wip, p.stats.open_bugs, p.stats.pct
+        "{} {} wip:{} bugs:{} {}%",
+        p.slug, p.version, p.stats.wip, p.stats.open_bugs, p.stats.pct
     );
     if !p.focus.is_empty() {
         let _ = write!(s, " focus: {}", p.focus);
@@ -146,9 +146,9 @@ pub(crate) mod tests {
     #[test]
     fn formats_project_line() {
         let mut p = project("demo", "");
-        assert_eq!(project_line(&p), "demo v0.1.0->v0.2.0 wip:2 bugs:1 25%");
+        assert_eq!(project_line(&p), "demo v0.1.0 wip:2 bugs:1 25%");
         p.focus = "ship auth".into();
-        assert_eq!(project_line(&p), "demo v0.1.0->v0.2.0 wip:2 bugs:1 25% focus: ship auth");
+        assert_eq!(project_line(&p), "demo v0.1.0 wip:2 bugs:1 25% focus: ship auth");
     }
 
     #[test]
