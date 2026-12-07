@@ -2,27 +2,27 @@
 class Trk < Formula
   desc "Compact issue-tracker CLI for LLM agents"
   homepage "https://github.com/sloppitty/issue-tracker"
-  version "0.6.0"
+  version "0.6.1"
 
   on_macos do
     on_arm do
-      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.0/trk-aarch64-apple-darwin.tar.gz"
-      sha256 "e48d2cdde86f313c6489bb7bfcd53066a46c1784c1436e35ba627ae12065df1a"
+      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.1/trk-aarch64-apple-darwin.tar.gz"
+      sha256 "7c71b7f483bf1df861fc99f7cb3f713c56749ad63bf5809941b1715e95cfa869"
     end
     on_intel do
-      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.0/trk-x86_64-apple-darwin.tar.gz"
-      sha256 "40c8a43cba8bbf288fb72f46f52a4953779e95edadf76f25587f0d7e3ef8a78f"
+      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.1/trk-x86_64-apple-darwin.tar.gz"
+      sha256 "43f18c0a1c859c6c11e748f4f36de503c260b904132f3c8ae4b8478e2699ad60"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.0/trk-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "02e52fd9a049615bfac806322858f74d77adf847b55caf2b48c01e4c404e932d"
+      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.1/trk-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "0fa903757efdcd1220b9608ec7b7f3f76b442c61f4709408018c58df1d73a96f"
     end
     on_intel do
-      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.0/trk-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "00c4a18d20c955d6f097d4d7aac30e9781c03ab430cc8df94a9df6840e983302"
+      url "https://github.com/sloppitty/issue-tracker/releases/download/v0.6.1/trk-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "5793f7f53446cacc672c9068dcb309c816a9d768d6b663c76a2c0c608e8188f1"
     end
   end
 
