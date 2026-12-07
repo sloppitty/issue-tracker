@@ -16,7 +16,7 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
    - `wip`: actively working on it now.
 
    Add future work only after the user agrees to track it.
-9. Projects hosted on GitHub take their version from the latest GitHub release automatically. For other hosts, run `trk version <ver>` only after a release actually ships.
+9. Done items wait under `main` until a release ships them. Projects hosted on GitHub take their version from the latest GitHub release automatically, and each new release moves everything on `main` into it. After you publish a release yourself, or on other hosts, run `trk release <tag>`. Fix a single item with `trk ship <id> <tag|main>`.
 
 Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point and `discarded` (closed without shipping, kept for history).
 
@@ -31,6 +31,8 @@ Quick command reference:
 - `trk done <id> [note]`: only once the change is on `main`
 - `trk discard <id> [note]`: close without shipping (unlike `rm`, keeps the item)
 - `trk pr <id> <url>... | --clear`: watch GitHub PRs; the item turns `done` when all merge
+- `trk release <tag>`: record a release; every done item on `main` moves into `<tag>`
+- `trk ship <id> <tag|main>`: put one done item in a release, or back on `main`
 - `trk note <id> "<text>"`
 - `trk link <from> <to> [blocks|relates_to]` / `trk unlink <from> <to> [relation]`
 - `trk focus ["<text>" | --clear]`

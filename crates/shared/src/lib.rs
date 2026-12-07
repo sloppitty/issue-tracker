@@ -88,6 +88,19 @@ pub struct ItemDto {
     /// Pull requests that deliver this item; the server closes it once all are merged.
     #[serde(default)]
     pub pr_urls: Vec<String>,
+    /// When it last became done. `None` for items closed before release tracking existed.
+    #[serde(default)]
+    pub done_at: Option<DateTime<Utc>>,
+    /// Release tag that shipped it. `None` with `done_at` set means merged to main, unreleased.
+    #[serde(default)]
+    pub released_in: Option<String>,
+}
+
+impl ItemDto {
+    /// Done since release tracking started and not in any release yet.
+    pub fn on_main(&self) -> bool {
+        self.status == "done" && self.done_at.is_some() && self.released_in.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +200,25 @@ pub struct UpdateItem {
     pub note: Option<String>,
     /// Replaces the item's PR list.
     pub pr_urls: Option<Vec<String>>,
+    /// Marks a done item as shipped in this tag; `""` puts it back on main.
+    pub released_in: Option<String>,
+}
+
+/// Records a release: every item on main is marked shipped in `tag`, and the project version
+/// moves to `tag` if it is newer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReleaseRequest {
+    pub tag: String,
+    pub agent: Option<String>,
+    pub machine: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseResponse {
+    pub project: ProjectDto,
+    /// Items moved from main into the release.
+    pub shipped: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -275,6 +307,15 @@ pub fn default_next_version(version: &str, current_next: Option<&str>) -> Option
     }
 }
 
+/// Whether `new` is a later release than `old`. Tags that aren't semver-ish count as newer
+/// whenever they differ, so hand-picked names still record a release.
+pub fn is_newer_version(new: &str, old: &str) -> bool {
+    match (version_parts(new), version_parts(old)) {
+        (Some(n), Some(o)) => n > o,
+        _ => new.trim() != old.trim(),
+    }
+}
+
 /// `done` and `discarded` items are closed: no longer open work.
 pub fn is_closed(status: &str) -> bool {
     matches!(status, "done" | "discarded")
@@ -337,6 +378,9 @@ pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
     s
 }
 
+/// Unreleased items listed in the brief before it collapses the rest into "+N more".
+const UNRELEASED_SHOWN: usize = 8;
+
 /// Ultra-compact plain-text project brief for LLM context windows.
 pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
     let mut sorted: Vec<&ItemDto> = items.iter().collect();
@@ -367,6 +411,16 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
     section("wip", with_status("wip"));
     // Finished but not on main yet: `trk done` these once merged.
     section("review", with_status("review"));
+    // Merged to main since the last release: what the next release will ship.
+    let unreleased: Vec<String> = sorted.iter().filter(|i| i.on_main()).map(typed).collect();
+    if !unreleased.is_empty() {
+        let n = unreleased.len();
+        let mut rows: Vec<String> = unreleased.into_iter().take(UNRELEASED_SHOWN).collect();
+        if n > UNRELEASED_SHOWN {
+            rows.push(format!("+{} more", n - UNRELEASED_SHOWN));
+        }
+        section(&format!("unreleased ({n} on main, ships in {})", project.next_version), rows);
+    }
     // Blocked/wip bugs are already listed above.
     section(
         "bugs",
@@ -452,6 +506,8 @@ mod tests {
             links: vec![],
             events: vec![],
             pr_urls: vec![],
+            done_at: None,
+            released_in: None,
         }
     }
 
@@ -499,6 +555,29 @@ mod tests {
              bugs:\n  #4 [p1] item 4 -> #2\n\
              next:\n  #5 [p1 task] item 5\n  #2 [p3 feature] item 2\n"
         );
+    }
+
+    #[test]
+    fn brief_lists_unreleased_items() {
+        let mut shipped = item(2, "task", "done", "p2", None);
+        shipped.done_at = Some(Utc::now());
+        shipped.released_in = Some("v0.1.0".into());
+        let mut on_main = item(3, "bug", "done", "p1", None);
+        on_main.done_at = Some(Utc::now());
+        // Closed before tracking: never listed.
+        let legacy = item(4, "task", "done", "p1", None);
+        let brief = format_brief(&project(""), &[shipped, on_main, legacy]);
+        assert_eq!(brief, "proj: demo v0.1.0\nunreleased (1 on main, ships in v0.2.0):\n  #3 [p1 bug] item 3\n");
+    }
+
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer_version("v0.6.0", "v0.5.0"));
+        assert!(is_newer_version("v0.10.0", "v0.9.1"));
+        assert!(!is_newer_version("v0.5.0", "v0.6.0"));
+        assert!(!is_newer_version("v0.5.0", "v0.5.0"));
+        assert!(is_newer_version("2026-12", "v0.5.0"));
+        assert!(!is_newer_version("nightly", "nightly"));
     }
 
     #[test]

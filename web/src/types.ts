@@ -84,6 +84,25 @@ export interface ItemDto {
   events: EventDto[];
   /** GitHub PRs that deliver this item; the server marks it done once all merge. */
   pr_urls: string[];
+  /** When it last became done; null for items closed before release tracking. */
+  done_at: string | null;
+  /** Release tag that shipped it; null with done_at set means on main, unreleased. */
+  released_in: string | null;
+}
+
+/** Which part of Done an item belongs to: a release tag, "main" (unreleased), or "" (before tracking). */
+export const releaseOf = (i: ItemDto) => i.released_in ?? (i.done_at ? "main" : "");
+
+/** Newest release first: numeric compare of `v1.2.3`-style tags, falling back to text order. */
+export function compareTagsDesc(a: string, b: string): number {
+  const parts = (t: string) => t.replace(/^v/i, "").split(/[-+]/)[0].split(".").map(Number);
+  const pa = parts(a), pb = parts(b);
+  if (pa.some(isNaN) || pb.some(isNaN)) return b.localeCompare(a);
+  for (let k = 0; k < Math.max(pa.length, pb.length); k++) {
+    const d = (pb[k] ?? 0) - (pa[k] ?? 0);
+    if (d) return d;
+  }
+  return 0;
 }
 
 export function workerLabel(machine: string, model: string, fallback: string): string {

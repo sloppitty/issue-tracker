@@ -35,6 +35,13 @@ pub fn item_detail(i: &ItemDto) -> String {
     if !i.pr_urls.is_empty() {
         let _ = writeln!(s, "prs: {}", i.pr_urls.join(" "));
     }
+    match (&i.released_in, i.on_main()) {
+        (Some(tag), _) => {
+            let _ = writeln!(s, "released in: {tag}");
+        }
+        (None, true) => s.push_str("released in: main (unreleased)\n"),
+        _ => {}
+    }
     if !i.body.trim().is_empty() {
         s.push_str("body:\n");
         for line in i.body.trim_end().lines() {

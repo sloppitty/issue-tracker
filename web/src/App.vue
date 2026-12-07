@@ -13,6 +13,8 @@ import {
   type Priority,
   type ProjectDto,
   type Status,
+  releaseOf,
+  compareTagsDesc,
 } from "./types";
 import LoginGate from "./components/LoginGate.vue";
 import ProjectRail from "./components/ProjectRail.vue";
@@ -551,8 +553,41 @@ const looseSections = computed(() => {
       .map((s) => ({ ...s, fams: [] as Family[], list: loose(s.list) })),
     closed("Done", "done"),
     closed("Discarded", "discarded"),
-  ].filter((s) => s.fams.length || s.list.length);
+  ]
+    .filter((s) => s.fams.length || s.list.length)
+    .map((s) => ({ ...s, parts: s.title === "Done" ? releaseParts(s.fams, s.list) : [{ key: "", ...s }] }));
 });
+
+// ---------- Done by release ----------
+// Done splits into "main" (merged, not released yet), one part per release tag, and "earlier"
+// (closed before release tracking existed). A feature family goes where the feature goes.
+type Part = { key: string; fams: Family[]; list: ItemDto[] };
+function releaseParts(fams: Family[], list: ItemDto[]): Part[] {
+  const parts = new Map<string, Part>();
+  const part = (key: string) => parts.get(key) ?? parts.set(key, { key, fams: [], list: [] }).get(key)!;
+  for (const x of fams) part(releaseOf(x.f) || "earlier").fams.push(x);
+  for (const i of list) part(releaseOf(i) || "earlier").list.push(i);
+  // Nothing tracked yet: keep Done flat, as it was before release tracking.
+  if (parts.size === 1 && parts.has("earlier")) return [{ ...parts.get("earlier")!, key: "" }];
+  const rank = (k: string) => (k === "main" ? 0 : k === "earlier" ? 2 : 1);
+  return [...parts.values()].sort((a, b) => rank(a.key) - rank(b.key) || compareTagsDesc(a.key, b.key));
+}
+/** Release parts the user folded or unfolded, keyed by project + part. Main and the newest release start open. */
+const partToggled = ref(new Set<string>());
+function partOpen(parts: Part[], p: Part) {
+  if (search.value.trim()) return true;
+  const firstRelease = parts.find((x) => x.key !== "main" && x.key !== "earlier");
+  const byDefault = p.key === "main" || p === firstRelease;
+  return byDefault !== partToggled.value.has(`${activeSlug.value}:${p.key}`);
+}
+function togglePart(p: Part) {
+  const k = `${activeSlug.value}:${p.key}`;
+  if (!partToggled.value.delete(k)) partToggled.value.add(k);
+}
+function partHint(p: Part) {
+  if (p.key === "main") return `merged, ships in ${active.value?.next_version ?? "the next release"}`;
+  return p.key === "earlier" ? "closed before release tracking" : "";
+}
 const closedStartsFolded = (f: ItemDto) => isClosed(f.status) && filter.value === "all" && !search.value.trim();
 function isFolded(f: ItemDto) {
   return closedStartsFolded(f) ? !expandedClosed.value.has(f.id) : collapsed.value.has(f.id);
@@ -864,8 +899,22 @@ async function copyBrief() {
         <template v-else>
           <section v-for="s in looseSections" :key="s.title" class="bucket">
             <h2 class="sec-h">{{ s.title }} <span class="n">{{ s.fams.length + s.list.length }}</span></h2>
-            <div class="group">
-              <div v-for="fam in s.fams" :key="fam.f.id" class="fam">
+            <template v-for="p in s.parts" :key="p.key">
+            <button
+              v-if="p.key"
+              type="button"
+              class="rel-h"
+              :class="p.key === 'main' || p.key === 'earlier' ? `rel-${p.key}` : 'rel-v'"
+              :aria-expanded="partOpen(s.parts, p)"
+              @click="togglePart(p)"
+            >
+              <span class="chev" :class="{ open: partOpen(s.parts, p) }">▸</span>
+              <span class="rel-tag mono">{{ p.key }}</span>
+              <span class="n mono">{{ p.fams.length + p.list.length }}</span>
+              <span class="rel-hint">{{ partHint(p) }}</span>
+            </button>
+            <div v-if="!p.key || partOpen(s.parts, p)" class="group" :class="{ 'rel-main-group': p.key === 'main' }">
+              <div v-for="fam in p.fams" :key="fam.f.id" class="fam">
                 <ItemCard
                   :item="fam.f"
                   :by-id="byId"
@@ -900,7 +949,7 @@ async function copyBrief() {
                 </div>
               </div>
               <ItemCard
-                v-for="i in s.list"
+                v-for="i in p.list"
                 :key="i.id"
                 :item="i"
                 :by-id="byId"
@@ -909,6 +958,7 @@ async function copyBrief() {
                 @changed="refresh"
               />
             </div>
+            </template>
           </section>
           <div v-if="!items.length" class="empty-state">
             <strong>No items yet.</strong>
@@ -1050,6 +1100,19 @@ async function copyBrief() {
 
 /* Lists */
 .bucket .sec-h { margin: 22px 0 8px; }
+
+/* Done split by release: main (unreleased), one part per tag, then earlier. */
+.rel-h {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin: 10px 0 6px; padding: 4px 2px;
+  background: none; border: none; color: var(--faint); font-size: 12px; cursor: pointer; text-align: left;
+}
+.rel-h:hover { color: var(--text); }
+.rel-tag { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-hi); color: var(--muted); }
+.rel-main .rel-tag { color: var(--copper); background: var(--copper-dim); border: 1px dashed var(--copper); }
+.rel-v .rel-tag { color: var(--sage); border-color: color-mix(in srgb, var(--sage) 45%, transparent); background: color-mix(in srgb, var(--sage) 11%, transparent); }
+.rel-h .n { color: var(--faint); }
+.rel-hint { margin-left: auto; }
+.rel-main-group { box-shadow: inset 2px 0 0 var(--copper); }
 .empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 22px; border: 1px dashed var(--line-hi); border-radius: 14px; padding: 22px; }
 
 /* Feature families: the feature card, a fold bar with progress, then its items indented. */

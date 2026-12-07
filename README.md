@@ -117,7 +117,9 @@ Run `trk help` or `trk <command> --help` for every flag. The project is inferred
 | `trk unlink <from> <to> [relation]` | Remove a link between two items |
 | `trk rm <id>` | Delete an item |
 | `trk focus ["<text>"]` | Show, set, or `--clear` the pinned directive printed first in `brief` |
-| `trk version <ver> [--next <ver>]` | Set the project's version by hand. Projects on GitHub get it from the latest release automatically |
+| `trk release <tag>` | Record a release: done items waiting on `main` move into `<tag>`, and the version moves to it. Projects on GitHub do this automatically when a release is published |
+| `trk ship <id> <tag\|main>` | Put one done item in a release, or back on `main` as unreleased |
+| `trk version <ver> [--next <ver>]` | Set the project's version by hand (a newer version also records a release). Projects on GitHub get it from the latest release automatically |
 | `trk rename "<name>"` | Change the project's display name; the slug stays the same |
 | `trk draft ["<text>"] [--save]` | Turn raw notes (arg or stdin) into proposed items |
 
@@ -132,6 +134,7 @@ Drop this into the global agent instructions on each server:
 - File bugs you find out of scope with `trk add bug "..." --parent <feature_id>`.
 - Finished but not merged to main yet: `trk set <id> review "<PR or branch>"`. GitHub PR URLs in that note are watched and the item closes itself once they merge; add more PRs (e.g. a stack) with `trk pr <id> <url>...`.
 - Only once the change is on main, run `trk done <id> "<short note>"` summarizing what changed. Use `trk discard <id> "<why>"` for work that won't ship.
+- Done items wait under `main` until a release. After you publish a release, run `trk release <tag>` (GitHub releases are picked up automatically).
 - Use `trk add idea "..."` for uncommitted explorations, redesigns, and prototypes. Ideas track normal status (`todo`, `wip`, `done`) without affecting project progress or `brief`'s `next` list; run `trk promote <id>` once approved to create a child feature and close the idea.
 - Add future work only once the user agrees to track it.
 ```
