@@ -268,10 +268,12 @@ const vLiveValue = (el: HTMLInputElement, { value, oldValue }: { value: string; 
   if (document.activeElement !== el || el.value === oldValue) el.value = value;
 };
 
-/** GitHub repos get their version from the latest release, so the field is read-only there. */
+/** GitHub repos follow their latest release, but stay editable in case the sync can't reach GitHub. */
 const githubRepo = computed(() => !!active.value?.repo.startsWith("github.com/"));
 const versionTitle = computed(() =>
-  githubRepo.value ? "Latest GitHub release, synced by the server" : "Current version. Edit, then Enter to save.",
+  githubRepo.value
+    ? "Synced from the latest GitHub release. Edit, then Enter to set it by hand; a newer version ships what's on main."
+    : "Current version. Edit, then Enter to save; a newer version ships what's on main.",
 );
 
 async function patchVersion(ev: Event) {
@@ -585,7 +587,7 @@ function togglePart(p: Part) {
   if (!partToggled.value.delete(k)) partToggled.value.add(k);
 }
 function partHint(p: Part) {
-  if (p.key === "main") return `merged, ships in ${active.value?.next_version ?? "the next release"}`;
+  if (p.key === "main") return "merged, ships in the next release";
   return p.key === "earlier" ? "closed before release tracking" : "";
 }
 const closedStartsFolded = (f: ItemDto) => isClosed(f.status) && filter.value === "all" && !search.value.trim();
@@ -741,7 +743,6 @@ async function copyBrief() {
               v-live-value="active.version"
               placeholder="v0.1.0"
               aria-label="Current version"
-              :readonly="githubRepo"
               @change="patchVersion($event)"
               @keydown.enter="($event.target as HTMLInputElement).blur()"
             />

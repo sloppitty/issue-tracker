@@ -97,7 +97,9 @@ impl GitHub {
                     let hint = if self.token.is_some() { "" } else { " (no GITHUB_TOKEN set: limit is 60/hour)" };
                     eprintln!("GitHub rate limit hit{hint}; pausing checks for {}s", wait.as_secs());
                 } else {
-                    eprintln!("GitHub {path} failed: HTTP {s}");
+                    // GitHub's message says why, e.g. a token that isn't allowed on this repo or org.
+                    let msg = res.json::<Value>().await.ok().and_then(|b| b["message"].as_str().map(String::from));
+                    eprintln!("GitHub {path} failed: HTTP {s}{}", msg.map(|m| format!(": {m}")).unwrap_or_default());
                 }
                 Fetch::Failed
             }
@@ -108,7 +110,13 @@ impl GitHub {
     async fn latest_release(&self, owner_repo: &str) -> Option<String> {
         match self.fetch(&format!("repos/{owner_repo}/releases/latest"), "tag_name").await {
             Fetch::Found(Value::String(tag)) => Some(tag),
-            _ => None,
+            // No releases yet, or a private repo the token can't see: the version stays hand-set.
+            Fetch::NotFound => None,
+            _ => {
+                // Without this the version silently stays behind GitHub.
+                eprintln!("release sync {owner_repo}: couldn't read the latest release; version left as is");
+                None
+            }
         }
     }
 
