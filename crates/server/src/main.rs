@@ -63,10 +63,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         changes: broadcast::channel(64).0,
         github: Arc::new(prs::GitHub::new(
             env("GITHUB_TOKEN"),
-            env("PR_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(120),
+            env("PR_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(300),
+            env("RELEASE_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(3600),
         )),
         shutdown,
     };
+    if state.github.has_token() {
+        eprintln!("GitHub: using GITHUB_TOKEN");
+    } else {
+        eprintln!("GitHub: no GITHUB_TOKEN, PR and release checks are limited to 60 requests/hour");
+    }
     tokio::spawn(prs::run(state.clone()));
 
     let public = Router::new()

@@ -1,84 +1,171 @@
 //! Talks to GitHub: closes items once their linked PRs merge, and keeps each project's
 //! version in step with its repo's latest release.
+//!
+//! Keeps its request count low: answers are revalidated with ETags (a 304 is free against the
+//! rate limit when authenticated), merged PRs are remembered and never asked about again, and
+//! once GitHub says the limit is spent every call is skipped until it resets.
 
 use crate::AppState;
-use serde::Deserialize;
+use reqwest::{header, StatusCode};
+use serde_json::Value;
 use shared::{default_next_version, is_closed, parse_github_pr};
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct GitHub {
     http: reqwest::Client,
     token: Option<String>,
+    /// How often open items' PRs are checked.
     pub interval: Duration,
+    /// How often release tags are synced. Releases change rarely, so this is much slower.
+    pub release_interval: Duration,
+    /// Path -> (ETag, the one field we read from the last 200 response).
+    etags: Mutex<HashMap<String, (String, Value)>>,
+    /// PR URLs known to be merged. Merging can't be undone, so these are never fetched again.
+    merged: Mutex<HashSet<String>>,
+    /// Set when GitHub reports the rate limit spent; no requests go out before it.
+    paused_until: Mutex<Option<Instant>>,
+}
+
+enum Fetch {
+    Found(Value),
+    NotFound,
+    Failed,
 }
 
 impl GitHub {
-    pub fn new(token: Option<String>, interval_secs: u64) -> Self {
+    pub fn new(token: Option<String>, interval_secs: u64, release_interval_secs: u64) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .user_agent("trk-server")
             .build()
             .expect("build http client");
-        Self { http, token, interval: Duration::from_secs(interval_secs.max(30)) }
+        Self {
+            http,
+            token,
+            interval: Duration::from_secs(interval_secs.max(60)),
+            release_interval: Duration::from_secs(release_interval_secs.max(300)),
+            etags: Mutex::default(),
+            merged: Mutex::default(),
+            paused_until: Mutex::default(),
+        }
     }
 
-    fn get(&self, path: &str) -> reqwest::RequestBuilder {
-        let req = self
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// GETs `path` and returns `field` of the JSON body, revalidating a cached copy when we have one.
+    async fn fetch(&self, path: &str, field: &str) -> Fetch {
+        if self.paused_until.lock().unwrap().is_some_and(|t| Instant::now() < t) {
+            return Fetch::Failed;
+        }
+        let cached = self.etags.lock().unwrap().get(path).cloned();
+        let mut req = self
             .http
             .get(format!("https://api.github.com/{path}"))
-            .header("Accept", "application/vnd.github+json");
-        match &self.token {
-            Some(t) => req.bearer_auth(t),
-            None => req,
+            .header(header::ACCEPT, "application/vnd.github+json");
+        if let Some(t) = &self.token {
+            req = req.bearer_auth(t);
+        }
+        if let Some((etag, _)) = &cached {
+            req = req.header(header::IF_NONE_MATCH, etag);
+        }
+        let res = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("GitHub {path} failed: {e}");
+                return Fetch::Failed;
+            }
+        };
+        match res.status() {
+            StatusCode::NOT_MODIFIED => cached.map_or(Fetch::Failed, |(_, v)| Fetch::Found(v)),
+            StatusCode::NOT_FOUND => Fetch::NotFound,
+            s if s.is_success() => {
+                let etag = res.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).map(String::from);
+                let Ok(body) = res.json::<Value>().await else { return Fetch::Failed };
+                let v = body.get(field).cloned().unwrap_or(Value::Null);
+                if let Some(etag) = etag {
+                    self.etags.lock().unwrap().insert(path.to_string(), (etag, v.clone()));
+                }
+                Fetch::Found(v)
+            }
+            s => {
+                if let Some(wait) = rate_limit_wait(s, res.headers()) {
+                    *self.paused_until.lock().unwrap() = Some(Instant::now() + wait);
+                    let hint = if self.token.is_some() { "" } else { " (no GITHUB_TOKEN set: limit is 60/hour)" };
+                    eprintln!("GitHub rate limit hit{hint}; pausing checks for {}s", wait.as_secs());
+                } else {
+                    eprintln!("GitHub {path} failed: HTTP {s}");
+                }
+                Fetch::Failed
+            }
         }
     }
 
     /// Tag of the repo's latest published release. `None` if it has none or GitHub couldn't be reached.
     async fn latest_release(&self, owner_repo: &str) -> Option<String> {
-        #[derive(Deserialize)]
-        struct Release {
-            tag_name: String,
-        }
-        let res = self.get(&format!("repos/{owner_repo}/releases/latest")).send().await;
-        match res.and_then(|r| r.error_for_status()) {
-            Ok(r) => r.json::<Release>().await.ok().map(|r| r.tag_name),
-            // No releases yet: nothing to sync, and not worth logging every tick.
-            Err(e) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => None,
-            Err(e) => {
-                eprintln!("release check {owner_repo} failed: {e}");
-                None
-            }
+        match self.fetch(&format!("repos/{owner_repo}/releases/latest"), "tag_name").await {
+            Fetch::Found(Value::String(tag)) => Some(tag),
+            _ => None,
         }
     }
 
     /// `Some(true)` merged, `Some(false)` not merged (yet), `None` couldn't tell.
     async fn merged(&self, url: &str) -> Option<bool> {
-        #[derive(Deserialize)]
-        struct Pull {
-            merged: bool,
+        if self.merged.lock().unwrap().contains(url) {
+            return Some(true);
         }
         let (owner, repo, n) = parse_github_pr(url)?;
-        let res = self.get(&format!("repos/{owner}/{repo}/pulls/{n}")).send().await;
-        match res.and_then(|r| r.error_for_status()) {
-            Ok(r) => r.json::<Pull>().await.ok().map(|p| p.merged),
-            Err(e) => {
-                eprintln!("PR check {url} failed: {e}");
+        let path = format!("repos/{owner}/{repo}/pulls/{n}");
+        match self.fetch(&path, "merged").await {
+            Fetch::Found(Value::Bool(true)) => {
+                self.merged.lock().unwrap().insert(url.to_string());
+                self.etags.lock().unwrap().remove(&path);
+                Some(true)
+            }
+            Fetch::Found(Value::Bool(false)) => Some(false),
+            Fetch::NotFound => {
+                eprintln!("PR check {url} failed: not found");
                 None
             }
+            _ => None,
         }
     }
 }
 
-/// Runs forever: each interval, checks every open item with PR links and syncs project versions.
+/// How long to back off if `status` + headers say a rate limit was hit, primary or secondary.
+fn rate_limit_wait(status: StatusCode, h: &header::HeaderMap) -> Option<Duration> {
+    if status != StatusCode::FORBIDDEN && status != StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
+    let num = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if let Some(secs) = num("retry-after") {
+        return Some(Duration::from_secs(secs.max(1)));
+    }
+    if num("x-ratelimit-remaining") == Some(0) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let reset = num("x-ratelimit-reset").unwrap_or(now + 60);
+        return Some(Duration::from_secs(reset.saturating_sub(now).max(1)));
+    }
+    // A secondary limit without hints: GitHub asks clients to wait at least a minute.
+    (status == StatusCode::TOO_MANY_REQUESTS).then(|| Duration::from_secs(60))
+}
+
+/// Runs forever: checks open items with PR links every `interval`, syncs project versions
+/// every `release_interval`.
 pub async fn run(st: AppState) {
-    let mut tick = tokio::time::interval(st.github.interval);
+    let mut prs = tokio::time::interval(st.github.interval);
+    let mut releases = tokio::time::interval(st.github.release_interval);
+    for t in [&mut prs, &mut releases] {
+        t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    }
     let mut shutdown = st.shutdown.clone();
     loop {
         tokio::select! {
-            _ = tick.tick() => {
-                check(&st, None).await;
-                sync_versions(&st, None).await;
-            }
+            _ = prs.tick() => check(&st, None).await,
+            _ = releases.tick() => sync_versions(&st, None).await,
             _ = shutdown.changed() => return,
         }
     }
@@ -176,5 +263,32 @@ pub async fn sync_versions(st: &AppState, only: Option<&str>) {
         }
         st.notify(&slug);
         crate::api::schedule_refresh(st, &slug).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> header::HeaderMap {
+        pairs.iter().map(|(k, v)| (header::HeaderName::from_static(k), v.parse().unwrap())).collect()
+    }
+
+    #[test]
+    fn backs_off_only_on_rate_limits() {
+        let none = headers(&[]);
+        assert_eq!(rate_limit_wait(StatusCode::INTERNAL_SERVER_ERROR, &none), None);
+        // A plain 403 (e.g. no access to a private repo) is not a rate limit.
+        assert_eq!(rate_limit_wait(StatusCode::FORBIDDEN, &headers(&[("x-ratelimit-remaining", "12")])), None);
+        assert_eq!(rate_limit_wait(StatusCode::FORBIDDEN, &headers(&[("retry-after", "30")])), Some(Duration::from_secs(30)));
+        assert_eq!(rate_limit_wait(StatusCode::TOO_MANY_REQUESTS, &none), Some(Duration::from_secs(60)));
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let reset = (now + 600).to_string();
+        let wait = rate_limit_wait(
+            StatusCode::FORBIDDEN,
+            &headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", &reset)]),
+        )
+        .unwrap();
+        assert!((598..=600).contains(&wait.as_secs()));
     }
 }

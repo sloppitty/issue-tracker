@@ -33,7 +33,8 @@ The port binds to `127.0.0.1` by default so a reverse proxy (Caddy, nginx, Tails
 | `AI_MODEL` | `default` | Model name sent to the AI endpoint |
 | `AI_API_KEY` | empty | Sent as a bearer token to the AI endpoint |
 | `GITHUB_TOKEN` | empty | Lets the PR watcher read private repos and raises GitHub's rate limit |
-| `PR_POLL_SECS` | `120` | How often linked PRs are checked; an item turns `done` once all its PRs merge |
+| `PR_POLL_SECS` | `300` | How often linked PRs are checked (min 60); an item turns `done` once all its PRs merge |
+| `RELEASE_POLL_SECS` | `3600` | How often project versions are synced from the latest GitHub release (min 300) |
 
 The server itself reads `DATABASE_URL` (required), `BIND_ADDR` (default `0.0.0.0:8080`) and `STATIC_DIR` (serves the built dashboard if set). Compose wires these for you.
 
