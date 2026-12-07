@@ -218,7 +218,7 @@ const sorted = computed(() => {
         >
           <div class="top">
             <h3>{{ p.name || p.slug }}</h3>
-            <span class="v mono">{{ p.version || "—" }}<template v-if="p.next_version"> → {{ p.next_version }}</template></span>
+            <span class="v mono">{{ p.version || "—" }}</span>
           </div>
           <div class="where mono">
             <RepoLink :repo="p.repo" />

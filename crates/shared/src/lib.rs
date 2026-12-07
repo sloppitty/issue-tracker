@@ -342,10 +342,7 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
     let mut sorted: Vec<&ItemDto> = items.iter().collect();
     sorted.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.id.cmp(&b.id)));
 
-    let mut out = format!(
-        "proj: {} {} -> {}\n",
-        project.slug, project.version, project.next_version
-    );
+    let mut out = format!("proj: {} {}\n", project.slug, project.version);
     if !project.focus.is_empty() {
         let _ = writeln!(out, "focus: {}", project.focus);
     }
@@ -494,7 +491,7 @@ mod tests {
         let brief = format_brief(&project("ship auth"), &items);
         assert_eq!(
             brief,
-            "proj: demo v0.1.0 -> v0.2.0\n\
+            "proj: demo v0.1.0\n\
              focus: ship auth\n\
              blocked:\n  #11 [p1 idea] item 11\n  #3 [p2 task] item 3\n\
              wip:\n  #1 [p1 goal] item 1\n  #10 [p2 idea] item 10\n\
@@ -506,7 +503,7 @@ mod tests {
 
     #[test]
     fn brief_omits_empty_sections() {
-        assert_eq!(format_brief(&project(""), &[]), "proj: demo v0.1.0 -> v0.2.0\n");
+        assert_eq!(format_brief(&project(""), &[]), "proj: demo v0.1.0\n");
     }
 
     #[test]

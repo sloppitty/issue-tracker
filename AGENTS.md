@@ -16,7 +16,7 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
    - `wip`: actively working on it now.
 
    Add future work only after the user agrees to track it.
-9. Update releases with `trk version <ver>` only after a release actually ships. `--next` defaults to +1 minor, so pass it only for a different target.
+9. Projects hosted on GitHub take their version from the latest GitHub release automatically. For other hosts, run `trk version <ver>` only after a release actually ships.
 
 Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point and `discarded` (closed without shipping, kept for history).
 

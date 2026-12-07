@@ -266,17 +266,23 @@ const vLiveValue = (el: HTMLInputElement, { value, oldValue }: { value: string; 
   if (document.activeElement !== el || el.value === oldValue) el.value = value;
 };
 
-async function patchVersion(field: "version" | "next_version", ev: Event) {
+/** GitHub repos get their version from the latest release, so the field is read-only there. */
+const githubRepo = computed(() => !!active.value?.repo.startsWith("github.com/"));
+const versionTitle = computed(() =>
+  githubRepo.value ? "Latest GitHub release, synced by the server" : "Current version. Edit, then Enter to save.",
+);
+
+async function patchVersion(ev: Event) {
   const p = active.value;
   const el = ev.target as HTMLInputElement;
   const v = el.value.trim();
-  if (!p || !v || v === p[field]) return void (el.value = p?.[field] ?? "");
+  if (!p || !v || v === p.version) return void (el.value = p?.version ?? "");
   try {
-    replaceProject(await api.patchProject(p.slug, { [field]: v }));
-    toast(`${p.slug} ${field.replace("_", " ")} → ${v}`);
+    replaceProject(await api.patchProject(p.slug, { version: v }));
+    toast(`${p.slug} version → ${v}`);
     loadBrief();
   } catch (e) {
-    el.value = p[field];
+    el.value = p.version;
     toastError(e);
   }
 }
@@ -472,6 +478,9 @@ const visible = computed(() => {
     .sort((a, b) => PRI_RANK[a.priority] - PRI_RANK[b.priority] || a.id - b.id);
 });
 
+/** Most recently changed first. Notes don't bump `updated_at`, so for closed items this is close time. */
+const latestFirst = (a: ItemDto, b: ItemDto) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+
 /** Ordered by how soon each needs a human: stuck work first, shipped work last. Every item lands in exactly one. */
 const sections = computed(() => {
   const v = visible.value;
@@ -485,8 +494,8 @@ const sections = computed(() => {
     { title: "Bugs", list: rest.filter((i) => i.item_type === "bug" && waiting(i)) },
     { title: "Up next", list: rest.filter((i) => i.item_type !== "bug" && i.item_type !== "idea" && waiting(i)) },
     { title: "Ideas", list: rest.filter((i) => i.item_type === "idea" && waiting(i)) },
-    { title: "Done", list: rest.filter((i) => i.status === "done") },
-    { title: "Discarded", list: rest.filter((i) => i.status === "discarded") },
+    { title: "Done", list: rest.filter((i) => i.status === "done").sort(latestFirst) },
+    { title: "Discarded", list: rest.filter((i) => i.status === "discarded").sort(latestFirst) },
   ].filter((s) => s.list.length);
 });
 
@@ -500,7 +509,8 @@ const collapsed = ref(new Set<number>());
 const expandedClosed = ref(new Set<number>());
 const STATUS_RANK: Record<Status, number> = { blocked: 0, wip: 1, review: 2, todo: 3, done: 4, discarded: 5 };
 const byStatus = (a: ItemDto, b: ItemDto) =>
-  STATUS_RANK[a.status] - STATUS_RANK[b.status] || PRI_RANK[a.priority] - PRI_RANK[b.priority] || a.id - b.id;
+  STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
+  (isClosed(a.status) ? latestFirst(a, b) : PRI_RANK[a.priority] - PRI_RANK[b.priority] || a.id - b.id);
 
 const grouping = computed(() => groupByFeature.value && filter.value !== "goals");
 /** Each feature with its matching children. Shown when the feature or any child matches the filter. */
@@ -674,20 +684,13 @@ async function copyBrief() {
           <span v-if="active.name && active.name !== active.slug" class="slug" title="Slug, as used by trk -p">
             {{ active.slug }}
           </span>
-          <span class="ver" title="Shipped and target version. Edit, then Enter to save.">
+          <span class="ver" :title="versionTitle">
             <input
               v-live-value="active.version"
               placeholder="v0.1.0"
               aria-label="Current version"
-              @change="patchVersion('version', $event)"
-              @keydown.enter="($event.target as HTMLInputElement).blur()"
-            />
-            <span>→</span>
-            <input
-              v-live-value="active.next_version"
-              placeholder="next"
-              aria-label="Next version"
-              @change="patchVersion('next_version', $event)"
+              :readonly="githubRepo"
+              @change="patchVersion($event)"
               @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
           </span>

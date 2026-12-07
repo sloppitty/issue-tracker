@@ -341,6 +341,7 @@ async fn create_project(
     .execute(&st.db)
     .await?;
     st.notify(&req.slug);
+    spawn_version_sync(&st, &req.slug);
     let (p, _) = load_project(&st.db, &req.slug).await?;
     Ok((StatusCode::CREATED, Json(p)))
 }
@@ -384,7 +385,16 @@ async fn update_project(
     if req.version.is_some_and(|v| v != old_version) {
         schedule_refresh(&st, &slug).await;
     }
+    if req.repo.is_some() {
+        spawn_version_sync(&st, &slug);
+    }
     Ok(Json(load_project(&st.db, &slug).await?.0))
+}
+
+/// Pulls the latest GitHub release for a project now rather than on the next watcher tick.
+fn spawn_version_sync(st: &AppState, slug: &str) {
+    let (st, slug) = (st.clone(), slug.to_string());
+    tokio::spawn(async move { crate::prs::sync_versions(&st, Some(&slug)).await });
 }
 
 async fn delete_project(State(st): State<AppState>, Path(slug): Path<String>) -> ApiResult<StatusCode> {
