@@ -3,6 +3,7 @@ mod api;
 mod auth;
 mod live;
 mod prs;
+mod settings;
 
 use axum::{http::StatusCode, middleware, routing::get, Router};
 use sqlx::postgres::PgPoolOptions;
@@ -50,35 +51,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
 
+    let config = settings::load(&db).await?;
     let (shutdown_tx, shutdown) = watch::channel(());
     let state = AppState {
         db,
         token: env("TRACKER_TOKEN").map(Into::into),
-        ai: Arc::new(ai::AiClient::new(
-            env("AI_BASE_URL"),
-            env("AI_MODEL").unwrap_or_else(|| "default".into()),
-            env("AI_API_KEY"),
-        )),
+        ai: Arc::new(ai::AiClient::new(config.ai())),
         refreshes: Arc::default(),
         changes: broadcast::channel(64).0,
-        github: Arc::new(prs::GitHub::new(
-            env("GITHUB_TOKEN"),
-            env("PR_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(300),
-            env("RELEASE_POLL_SECS").and_then(|s| s.parse().ok()).unwrap_or(3600),
-        )),
+        github: Arc::new(prs::GitHub::new(config.github())),
         shutdown,
     };
     if state.github.has_token() {
-        eprintln!("GitHub: using GITHUB_TOKEN");
+        eprintln!("GitHub: using a token");
     } else {
-        eprintln!("GitHub: no GITHUB_TOKEN, PR and release checks are limited to 60 requests/hour");
+        eprintln!("GitHub: no token, PR and release checks are limited to 60 requests/hour");
     }
     tokio::spawn(prs::run(state.clone()));
 
     let public = Router::new()
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "ok": true })) }))
         .merge(auth::routes());
-    let protected = api::routes().merge(live::routes()).route_layer(middleware::from_fn_with_state(
+    let protected = api::routes().merge(live::routes()).merge(settings::routes()).route_layer(middleware::from_fn_with_state(
         state.clone(),
         auth::require_auth,
     ));

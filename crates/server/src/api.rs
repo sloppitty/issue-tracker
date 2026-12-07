@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use shared::*;
 use sqlx::{FromRow, PgPool};
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -928,14 +928,14 @@ async fn refresh_summary_handler(
     Ok(Json(refresh_summary(&st, &slug, true).await?))
 }
 
-/// Debounced background refresh: each call restarts a 15s timer for the project.
+/// Debounced background refresh: each call restarts the project's timer (the summary delay setting).
 pub(crate) async fn schedule_refresh(st: &AppState, slug: &str) {
     if !st.ai.enabled() {
         return;
     }
     let (task_st, task_slug) = (st.clone(), slug.to_string());
     let handle = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::sleep(task_st.ai.summary_delay()).await;
         if let Err(ApiError(code, msg)) = refresh_summary(&task_st, &task_slug, false).await {
             eprintln!("background summary refresh for {task_slug} failed: {code} {msg}");
         }

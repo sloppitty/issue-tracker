@@ -180,3 +180,38 @@ export interface ItemPatch {
   note?: string;
   pr_urls?: string[];
 }
+
+// ---------- settings ----------
+
+export interface SettingDto {
+  /** Effective value; always empty for secrets (see is_set). */
+  value: string;
+  source: "settings" | "env" | "default";
+  secret: boolean;
+  is_set: boolean;
+  /** Env var this setting falls back to. */
+  env: string;
+  env_set: boolean;
+}
+
+export interface SettingsResponse {
+  values: Record<string, SettingDto>;
+  ai_enabled: boolean;
+  auth_required: boolean;
+  /** [remaining, limit] from GitHub's last response. */
+  github_rate: [number, number] | null;
+}
+
+/** Unsaved AI fields; omitted ones use the saved settings. Empty api_key = no key. */
+export interface AiProbe {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}
+
+export interface AiTestResponse {
+  ok: boolean;
+  latency_ms: number;
+  reply: string | null;
+  error: string | null;
+}

@@ -629,3 +629,48 @@ mod tests {
         assert_eq!(estimate_tokens(&"x".repeat(40)), 10);
     }
 }
+
+// ---------- settings ----------
+
+/// One runtime setting as the dashboard sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingDto {
+    /// Effective value. Always empty for secrets; see `is_set`.
+    pub value: String,
+    /// Where the value comes from: `settings` (saved in the dashboard), `env` or `default`.
+    pub source: String,
+    pub secret: bool,
+    /// The effective value is non-empty. The only thing reported about a secret.
+    pub is_set: bool,
+    /// Name of the env var this setting falls back to.
+    pub env: String,
+    /// That env var holds a value, so "reset" lands on it rather than the default.
+    pub env_set: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsResponse {
+    pub values: std::collections::BTreeMap<String, SettingDto>,
+    /// AI is switched on and has an endpoint, i.e. summaries and drafts will call it.
+    pub ai_enabled: bool,
+    pub auth_required: bool,
+    /// GitHub (remaining, limit) from the last response, if a request went out yet.
+    pub github_rate: Option<(u64, u64)>,
+}
+
+/// Unsaved AI fields to test or list models with. Omitted fields use the saved settings;
+/// an empty `api_key` means "no key".
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AiProbeRequest {
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiTestResponse {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub reply: Option<String>,
+    pub error: Option<String>,
+}

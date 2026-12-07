@@ -9,9 +9,10 @@ const props = defineProps<{
   activeSlug: string;
   overview: boolean;
   showLock: boolean;
+  settings: boolean;
   loading: boolean;
 }>();
-const emit = defineEmits<{ select: [slug: string]; overview: []; created: [project: ProjectDto]; lock: [] }>();
+const emit = defineEmits<{ select: [slug: string]; overview: []; settings: []; created: [project: ProjectDto]; lock: [] }>();
 
 const open = ref(false);
 const busy = ref(false);
@@ -138,7 +139,7 @@ async function create() {
         <span class="meta mono">
           <span v-if="p.stats.blocked" class="pill c-red" :title="`${p.stats.blocked} blocked`"><span class="dot blocked"></span>{{ p.stats.blocked }}</span>
           <span v-if="p.stats.wip - p.stats.review" class="pill c-copper" :title="`${p.stats.wip - p.stats.review} in progress`"><span class="dot wip"></span>{{ p.stats.wip - p.stats.review }}</span>
-          <span v-if="p.stats.review" class="pill c-copper" :title="`${p.stats.review} in review`"><span class="dot review"></span>{{ p.stats.review }}</span>
+          <span v-if="p.stats.review" class="pill c-teal" :title="`${p.stats.review} in review`"><span class="dot review"></span>{{ p.stats.review }}</span>
           <span class="what">{{ p.last_item }}</span>
         </span>
       </button>
@@ -191,8 +192,16 @@ async function create() {
       </section>
     </div>
 
-    <div v-if="showLock" class="rail-foot">
-      <button class="logout" title="Sign out of the dashboard" @click="emit('lock')">
+    <div class="rail-foot">
+      <button class="logout" :class="{ on: settings }" title="Settings (g s)" @click="emit('settings')">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
+          <circle cx="10" cy="4.5" r="1.5" />
+          <circle cx="6" cy="11.5" r="1.5" />
+        </svg>
+        <span>Settings</span>
+      </button>
+      <button v-if="showLock" class="logout" title="Sign out of the dashboard" @click="emit('lock')">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6" />
           <path d="M10.5 11 13.5 8l-3-3M13.5 8H6" />
@@ -254,5 +263,6 @@ async function create() {
   transition: background 0.12s, color 0.12s;
 }
 .logout:hover { background: var(--bg); color: var(--text); }
+.logout.on { background: var(--card); color: var(--text); }
 .logout svg { flex: none; }
 </style>

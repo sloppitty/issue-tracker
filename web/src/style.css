@@ -1,7 +1,7 @@
 /*
  * Workshop theme.
  * Warm neutrals carry the structure. Colour is reserved for state:
- * copper = live work, red = blocked or broken, sage = done.
+ * copper = live work, teal = waiting on review, red = blocked or broken, sage = done.
  */
 :root {
   --bg: #141210;
@@ -19,7 +19,15 @@
   --copper-dim: rgba(232, 146, 74, 0.11);
   --sage: #93c184;
   --red: #ea6a5b;
-  /* Item types. Kept clear of the status hues (copper, sage); bug shares red on purpose. */
+  --teal: #62c2b6;
+  /* Status hues: an item's dot and status pill share one. */
+  --st-todo: #b9ad9e;
+  --st-wip: var(--copper);
+  --st-review: var(--teal);
+  --st-blocked: var(--red);
+  --st-done: var(--sage);
+  --st-discarded: var(--faint);
+  /* Item types. Kept clear of the status hues (copper, teal, sage); bug shares red on purpose. */
   --type-goal: #c3a6ec;
   --type-idea: #e6c86e;
   --type-feature: #86afe6;
@@ -66,6 +74,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .c-copper { color: var(--copper); }
 .c-red { color: var(--red); }
 .c-sage { color: var(--sage); }
+.c-teal { color: var(--teal); }
 .row { display: flex; gap: 8px; align-items: center; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
@@ -123,7 +132,7 @@ input[type="checkbox"] { accent-color: var(--cream); }
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px solid var(--faint); }
 .dot.bug { border-color: var(--red); }
 .dot.wip { background: var(--copper); border-color: var(--copper); box-shadow: 0 0 0 3px var(--copper-dim); }
-.dot.review { border-color: var(--copper); }
+.dot.review { border-color: var(--teal); }
 .dot.blocked { background: var(--red); border-color: var(--red); border-radius: 2px; }
 .dot.done { background: var(--sage); border-color: var(--sage); }
 .dot.discarded { border-color: var(--faint); border-style: dashed; opacity: 0.6; }

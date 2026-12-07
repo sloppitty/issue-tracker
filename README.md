@@ -36,6 +36,8 @@ The port binds to `127.0.0.1` by default so a reverse proxy (Caddy, nginx, Tails
 | `PR_POLL_SECS` | `300` | How often linked PRs are checked (min 60); an item turns `done` once all its PRs merge |
 | `RELEASE_POLL_SECS` | `3600` | How often project versions are synced from the latest GitHub release (min 300) |
 
+The AI and GitHub settings can also be changed on the dashboard's **Settings** page (`g s`). Values saved there are stored in Postgres, apply without a restart and take precedence over the env vars; each field can be reset to follow its env var again. The page also exposes `AI_ENABLED` (`true`), `AI_TEMPERATURE` (`0.2`), `AI_TIMEOUT_SECS` (`90`) and `SUMMARY_DELAY_SECS` (`15`), which the server reads from the env too. `TRACKER_TOKEN` is env-only.
+
 The server itself reads `DATABASE_URL` (required), `BIND_ADDR` (default `0.0.0.0:8080`) and `STATIC_DIR` (serves the built dashboard if set). Compose wires these for you.
 
 ## Local development

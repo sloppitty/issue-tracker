@@ -244,7 +244,7 @@ function toggleCard(ev: MouseEvent) {
       >
         Promote
       </button>
-      <select class="st" title="Change status" aria-label="Status" :value="item.status" :disabled="busy" @change="setStatus">
+      <select class="st" :class="`st-${item.status}`" title="Change status" aria-label="Status" :value="item.status" :disabled="busy" @change="setStatus">
         <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
       </select>
     </div>
@@ -354,11 +354,20 @@ function toggleCard(ev: MouseEvent) {
 }
 .promote:hover:not(:disabled) { background: color-mix(in srgb, var(--type-feature) 14%, transparent); border-color: var(--type-feature); }
 .promote:disabled { opacity: 0.5; cursor: default; }
+/* Status pill, tinted with the status hue (same as the dot). */
 .st {
-  appearance: none; width: auto; background: transparent; border: 1px solid var(--line-hi); border-radius: 99px;
-  padding: 2px 10px; font: inherit; color: var(--muted); cursor: pointer; text-align: center;
+  --sc: var(--st-todo);
+  appearance: none; width: auto; border-radius: 99px; padding: 2px 10px; font: inherit; cursor: pointer; text-align: center;
+  color: var(--sc); border: 1px solid color-mix(in srgb, var(--sc) 40%, transparent);
+  background: color-mix(in srgb, var(--sc) 10%, transparent);
 }
-.st:hover:not(:disabled), .st:focus { border-color: var(--muted); color: var(--text); }
+.st:hover:not(:disabled), .st:focus { border-color: var(--sc); }
+.st-todo { background: transparent; border-color: var(--line-hi); }
+.st-wip { --sc: var(--st-wip); }
+.st-review { --sc: var(--st-review); }
+.st-blocked { --sc: var(--st-blocked); }
+.st-done { --sc: var(--st-done); background: transparent; }
+.st-discarded { --sc: var(--st-discarded); background: transparent; border-style: dashed; }
 
 .drawer { grid-column: 2 / -1; margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); cursor: default; }
 .d-h { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
