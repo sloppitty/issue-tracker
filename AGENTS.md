@@ -16,7 +16,12 @@ Use the `trk` CLI to read project state and record progress with minimal tokens.
    - `wip`: actively working on it now.
 
    Add future work only after the user agrees to track it.
-9. Done items wait under `main` until a release ships them. Projects hosted on GitHub take their version from the latest GitHub release automatically, and each new release moves everything on `main` into it. After you publish a release yourself, or on other hosts, run `trk release <tag>`. Fix a single item with `trk ship <id> <tag|main>`.
+9. Done items wait under `main` until a release ships them. On GitHub-hosted projects the server copies the version from the latest GitHub release, and each new release moves everything on `main` into it. That sync can lag (rate limits, no `GITHUB_TOKEN`), so check it:
+   - If `trk brief`'s `proj:` version is older than `gh release view --json tagName -q .tagName`, run `trk release <that tag>`. Don't use `trk version` for this: `trk release` records which items shipped.
+   - After you publish a release yourself, or on non-GitHub hosts, run `trk release <tag>`.
+   - Don't guess the next version number. Items on `main` ship in "the next release", whatever it is called (patch, minor or major). The tag is chosen when the release is cut.
+   - Fix a single item with `trk ship <id> <tag|main>`.
+   - If `trk release` is an unknown command, the installed `trk` is outdated: tell the user (`brew upgrade trk`) and don't work around it.
 
 Statuses: `todo` → `wip` → `review` (finished, not on main yet) → `done`, plus `blocked` at any point and `discarded` (closed without shipping, kept for history).
 
@@ -33,6 +38,7 @@ Quick command reference:
 - `trk pr <id> <url>... | --clear`: watch GitHub PRs; the item turns `done` when all merge
 - `trk release <tag>`: record a release; every done item on `main` moves into `<tag>`
 - `trk ship <id> <tag|main>`: put one done item in a release, or back on `main`
+- `trk version <ver>`: set the version by hand; only for projects without GitHub releases
 - `trk note <id> "<text>"`
 - `trk link <from> <to> [blocks|relates_to]` / `trk unlink <from> <to> [relation]`
 - `trk focus ["<text>" | --clear]`

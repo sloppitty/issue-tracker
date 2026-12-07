@@ -419,7 +419,7 @@ pub fn format_brief(project: &ProjectDto, items: &[ItemDto]) -> String {
         if n > UNRELEASED_SHOWN {
             rows.push(format!("+{} more", n - UNRELEASED_SHOWN));
         }
-        section(&format!("unreleased ({n} on main, ships in {})", project.next_version), rows);
+        section(&format!("unreleased ({n} on main, ships in the next release)"), rows);
     }
     // Blocked/wip bugs are already listed above.
     section(
@@ -567,7 +567,7 @@ mod tests {
         // Closed before tracking: never listed.
         let legacy = item(4, "task", "done", "p1", None);
         let brief = format_brief(&project(""), &[shipped, on_main, legacy]);
-        assert_eq!(brief, "proj: demo v0.1.0\nunreleased (1 on main, ships in v0.2.0):\n  #3 [p1 bug] item 3\n");
+        assert_eq!(brief, "proj: demo v0.1.0\nunreleased (1 on main, ships in the next release):\n  #3 [p1 bug] item 3\n");
     }
 
     #[test]
