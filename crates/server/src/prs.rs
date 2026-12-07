@@ -97,7 +97,9 @@ impl GitHub {
                     let hint = if self.token.is_some() { "" } else { " (no GITHUB_TOKEN set: limit is 60/hour)" };
                     eprintln!("GitHub rate limit hit{hint}; pausing checks for {}s", wait.as_secs());
                 } else {
-                    eprintln!("GitHub {path} failed: HTTP {s}");
+                    // GitHub's message says why, e.g. a token that isn't allowed on this repo or org.
+                    let msg = res.json::<Value>().await.ok().and_then(|b| b["message"].as_str().map(String::from));
+                    eprintln!("GitHub {path} failed: HTTP {s}{}", msg.map(|m| format!(": {m}")).unwrap_or_default());
                 }
                 Fetch::Failed
             }
