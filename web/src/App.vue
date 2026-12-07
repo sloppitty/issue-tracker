@@ -501,7 +501,8 @@ const sections = computed(() => {
 
 // ---------- group by feature ----------
 // Tasks (and bugs) whose parent is a feature list under that feature instead of in a status
-// section. Features with nothing under them stay in the status sections.
+// section. Open features head the list; finished ones sit at the top of Done/Discarded.
+// Features with nothing under them stay in the status sections.
 const groupByFeature = ref(store.get("trk.groupByFeature") !== "off");
 watch(groupByFeature, (on) => store.set("trk.groupByFeature", on ? "on" : "off"));
 /** Folded features. A closed feature starts folded unless a filter or search is narrowing the list. */
@@ -530,12 +531,28 @@ const families = computed(() => {
 /** A feature with children heads its own family, so it is not also listed under its parent. */
 const isFamily = (i: ItemDto) => i.item_type === "feature" && !!children.value.get(i.id)?.length;
 const nestedIds = computed(() => new Set(families.value.flatMap(({ f, kids }) => [f.id, ...kids.map((k) => k.id)])));
-/** Status sections, minus anything already listed under a feature. */
-const looseSections = computed(() =>
-  sections.value
-    .map((s) => ({ ...s, list: s.list.filter((i) => !nestedIds.value.has(i.id)) }))
-    .filter((s) => s.list.length),
-);
+type Family = (typeof families.value)[number];
+/** A closed feature whose shown tasks are all closed too: finished work, listed at the top of Done/Discarded. */
+const finished = (x: Family) => isClosed(x.f.status) && x.kids.every((k) => isClosed(k.status));
+/** Open features on top, then status sections minus anything listed under a feature. */
+const looseSections = computed(() => {
+  const fams = families.value;
+  const loose = (list: ItemDto[]) => list.filter((i) => !nestedIds.value.has(i.id));
+  const listOf = (title: string) => sections.value.find((s) => s.title === title)?.list ?? [];
+  const closed = (title: string, status: Status) => ({
+    title,
+    fams: fams.filter((x) => finished(x) && x.f.status === status),
+    list: loose(listOf(title)),
+  });
+  return [
+    { title: "Features", fams: fams.filter((x) => !finished(x)), list: [] as ItemDto[] },
+    ...sections.value
+      .filter((s) => s.title !== "Done" && s.title !== "Discarded")
+      .map((s) => ({ ...s, fams: [] as Family[], list: loose(s.list) })),
+    closed("Done", "done"),
+    closed("Discarded", "discarded"),
+  ].filter((s) => s.fams.length || s.list.length);
+});
 const closedStartsFolded = (f: ItemDto) => isClosed(f.status) && filter.value === "all" && !search.value.trim();
 function isFolded(f: ItemDto) {
   return closedStartsFolded(f) ? !expandedClosed.value.has(f.id) : collapsed.value.has(f.id);
@@ -845,10 +862,10 @@ async function copyBrief() {
           <div v-for="n in 4" :key="n" class="skel"></div>
         </div>
         <template v-else>
-          <section v-if="families.length" class="bucket">
-            <h2 class="sec-h">Features <span class="n">{{ families.length }}</span></h2>
+          <section v-for="s in looseSections" :key="s.title" class="bucket">
+            <h2 class="sec-h">{{ s.title }} <span class="n">{{ s.fams.length + s.list.length }}</span></h2>
             <div class="group">
-              <div v-for="fam in families" :key="fam.f.id" class="fam">
+              <div v-for="fam in s.fams" :key="fam.f.id" class="fam">
                 <ItemCard
                   :item="fam.f"
                   :by-id="byId"
@@ -882,11 +899,6 @@ async function copyBrief() {
                   />
                 </div>
               </div>
-            </div>
-          </section>
-          <section v-for="s in looseSections" :key="s.title" class="bucket">
-            <h2 class="sec-h">{{ s.title }} <span class="n">{{ s.list.length }}</span></h2>
-            <div class="group">
               <ItemCard
                 v-for="i in s.list"
                 :key="i.id"
