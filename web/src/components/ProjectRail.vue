@@ -69,6 +69,22 @@ watch(
   },
 );
 
+// ---------- progress strip ----------
+// One segment per status, sized by count, so unstarted work shows next to what's done.
+const SEGMENTS = [
+  ["done", "done"],
+  ["wip", "in progress"],
+  ["review", "in review"],
+  ["blocked", "blocked"],
+  ["todo", "not started"],
+] as const;
+function strip(p: ProjectDto) {
+  const s = p.stats;
+  const n = { done: s.done, wip: s.wip - s.review, review: s.review, blocked: s.blocked, todo: s.total - s.done - s.wip - s.blocked };
+  const segs = SEGMENTS.filter(([k]) => n[k] > 0).map(([k, label]) => ({ k, n: n[k], label }));
+  return { segs, title: segs.map((g) => `${g.n} ${g.label}`).join(" · ") };
+}
+
 const attentionTotal = computed(() =>
   props.projects.reduce((n, p) => n + p.stats.open_bugs + p.stats.blocked, 0),
 );
@@ -142,6 +158,9 @@ async function create() {
           <span v-if="p.stats.review" class="pill c-teal" :title="`${p.stats.review} in review`"><span class="dot review"></span>{{ p.stats.review }}</span>
           <span class="what">{{ p.last_item }}</span>
         </span>
+        <span v-if="p.stats.total" class="strip" :title="strip(p).title" aria-hidden="true">
+          <i v-for="g in strip(p).segs" :key="g.k" :class="g.k" :style="{ flexGrow: g.n }"></i>
+        </span>
       </button>
 
       <form v-if="open" class="new-form stack" @submit.prevent="create">
@@ -186,6 +205,9 @@ async function create() {
             <span class="meta mono">
               <span v-if="b === 'recent' && p.stats.done_recent" class="pill c-sage" :title="`${p.stats.done_recent} done recently`"><span class="dot done"></span>{{ p.stats.done_recent }}</span>
               <span class="what">{{ p.last_item || "No items yet" }}</span>
+            </span>
+            <span v-if="p.stats.total" class="strip" :title="strip(p).title" aria-hidden="true">
+              <i v-for="g in strip(p).segs" :key="g.k" :class="g.k" :style="{ flexGrow: g.n }"></i>
             </span>
           </button>
         </div>
@@ -239,6 +261,16 @@ async function create() {
 .pill { display: inline-flex; align-items: center; gap: 4px; }
 .pill .dot { width: 7px; height: 7px; }
 .proj.settled .nm { color: var(--muted); }
+
+/* Progress strip: status hues, todo drawn as an outline so it reads as "left to do". */
+.strip { grid-column: 1 / -1; display: flex; gap: 2px; height: 4px; margin-top: 3px; }
+.strip i { flex: 1 1 0; min-width: 3px; border-radius: 2px; }
+.strip .done { background: var(--st-done); opacity: 0.55; }
+.strip .wip { background: var(--st-wip); }
+.strip .review { background: var(--st-review); }
+.strip .blocked { background: var(--st-blocked); }
+.strip .todo { box-shadow: inset 0 0 0 1px var(--st-todo); }
+.proj.settled .strip { opacity: 0.6; }
 
 .pinned { flex: none; max-height: 48%; overflow-y: auto; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .sec-h {
