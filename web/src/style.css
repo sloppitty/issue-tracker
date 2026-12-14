@@ -27,6 +27,8 @@
   --st-blocked: var(--red);
   --st-done: var(--sage);
   --st-discarded: var(--faint);
+  /* Merged to main, not released yet. Amber, clear of the status hues. */
+  --unreleased: #d9b86c;
   /* Item types. Kept clear of the status hues (copper, teal, sage); bug shares red on purpose. */
   --type-goal: #c3a6ec;
   --type-idea: #e6c86e;

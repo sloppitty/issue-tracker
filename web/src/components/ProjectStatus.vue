@@ -12,7 +12,7 @@ defineProps<{ stats: ProjectStats }>();
     <span v-if="stats.wip" class="c-copper">{{ stats.wip }} in flight</span>
     <template v-if="!stats.blocked && !stats.open_bugs && !stats.wip">
       <span v-if="!stats.total">no items yet</span>
-      <span v-else-if="stats.done === stats.total" class="c-sage">all shipped</span>
+      <span v-else-if="stats.done === stats.total" class="c-sage">{{ stats.unreleased ? `all done, ${stats.unreleased} unreleased` : "all shipped" }}</span>
       <span v-else>{{ stats.total - stats.done }} open</span>
     </template>
   </span>

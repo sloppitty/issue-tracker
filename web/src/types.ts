@@ -25,6 +25,8 @@ export interface ProjectStats {
   review: number;
   /** Items closed as done in the last RECENT_HOURS. */
   done_recent: number;
+  /** Subset of `done` merged to main but not in a release yet. */
+  unreleased: number;
   open_bugs: number;
   pct: number;
   approx_brief_tokens: number;

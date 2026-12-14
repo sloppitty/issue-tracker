@@ -5,7 +5,7 @@ import { isClosed, workerLabel, type ItemDto, type Priority, type ProjectDto } f
 import ProgressBar from "./ProgressBar.vue";
 import ProjectStatus from "./ProjectStatus.vue";
 import RepoLink from "./RepoLink.vue";
-import TypeChip from "./TypeChip.vue";
+import TypeIcon from "./TypeIcon.vue";
 
 const props = defineProps<{ projects: ProjectDto[]; stamp: number }>();
 const emit = defineEmits<{ open: [slug: string, itemId?: number]; "new-project": [] }>();
@@ -136,10 +136,10 @@ const sorted = computed(() => {
             <li v-for="i in attShown" :key="i.id">
               <button class="tri" @click="emit('open', i.project_slug, i.id)">
                 <span class="dot" :class="i.status === 'blocked' ? 'blocked' : 'bug'"></span>
+                <span class="tile" :class="`type-${i.item_type}`" :title="i.item_type"><TypeIcon :type="i.item_type" /></span>
                 <span class="tm">
                   <span class="tt">{{ i.title }}</span>
                   <span class="ts mono">
-                    <TypeChip :type="i.item_type" />
                     {{ nameOf.get(i.project_slug) }} · #{{ i.id }}<template v-if="i.status === 'blocked'"> · blocked</template>
                   </span>
                 </span>
@@ -164,9 +164,10 @@ const sorted = computed(() => {
           <li v-for="i in activeWip" :key="i.id">
             <button class="tri" @click="emit('open', i.project_slug, i.id)">
               <span class="dot" :class="i.status"></span>
+              <span class="tile" :class="`type-${i.item_type}`" :title="i.item_type"><TypeIcon :type="i.item_type" /></span>
               <span class="tm">
                 <span class="tt">{{ i.title }}</span>
-                <span class="ts mono"><TypeChip :type="i.item_type" /> {{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
+                <span class="ts mono">{{ nameOf.get(i.project_slug) }} · #{{ i.id }}{{ i.status === "review" ? " · in review" : "" }}</span>
               </span>
               <span class="tr mono">
                 <span
@@ -248,7 +249,7 @@ h1 { font: 700 44px/1.05 var(--display); letter-spacing: -0.03em; margin: 10px 0
 .sec-h { margin: 24px 0 8px; }
 
 .tri {
-  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 0 12px; align-items: start;
+  display: grid; grid-template-columns: 8px 22px minmax(0, 1fr) auto; gap: 0 10px; align-items: start;
   width: 100%; padding: 12px 16px; background: transparent; border: none; text-align: left; cursor: pointer;
   transition: background 0.12s;
 }
@@ -259,7 +260,11 @@ li + li { border-top: 1px solid var(--line); }
 .tm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tt { font-weight: 500; font-size: 14.5px; line-height: 1.4; }
 .ts { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ts > .chip { margin-right: 4px; }
+/* Type as an icon tile, so the meta line stays short. */
+.tile {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-top: 1px;
+  border-radius: 6px; color: var(--tc); background: color-mix(in srgb, var(--tc) 14%, transparent);
+}
 .tr { display: flex; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 3px; }
 .tr .ag { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .pri-p1 { color: var(--red); font-weight: 600; }

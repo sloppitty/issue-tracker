@@ -71,8 +71,10 @@ watch(
 
 // ---------- progress strip ----------
 // One segment per status, sized by count, so unstarted work shows next to what's done.
+// Done splits into released and merged-on-main, so work waiting for a release stands out.
 const SEGMENTS = [
-  ["done", "done"],
+  ["done", "released"],
+  ["main", "merged, not released"],
   ["wip", "in progress"],
   ["review", "in review"],
   ["blocked", "blocked"],
@@ -80,10 +82,13 @@ const SEGMENTS = [
 ] as const;
 function strip(p: ProjectDto) {
   const s = p.stats;
-  const n = { done: s.done, wip: s.wip - s.review, review: s.review, blocked: s.blocked, todo: s.total - s.done - s.wip - s.blocked };
+  const n = { done: s.done - s.unreleased, main: s.unreleased, wip: s.wip - s.review, review: s.review, blocked: s.blocked, todo: s.total - s.done - s.wip - s.blocked };
   const segs = SEGMENTS.filter(([k]) => n[k] > 0).map(([k, label]) => ({ k, n: n[k], label }));
   return { segs, title: segs.map((g) => `${g.n} ${g.label}`).join(" · ") };
 }
+
+const unrelTitle = (p: ProjectDto) =>
+  `${p.stats.unreleased} merged, not in a release yet${p.version ? ` (latest ${p.version})` : ""}`;
 
 const attentionTotal = computed(() =>
   props.projects.reduce((n, p) => n + p.stats.open_bugs + p.stats.blocked, 0),
@@ -151,7 +156,12 @@ async function create() {
         @click="emit('select', p.slug)"
       >
         <span class="nm">{{ p.name || p.slug }}</span>
-        <span class="age mono" :title="p.last_activity">{{ now && age(p.last_activity) }}</span>
+        <span class="end">
+          <span v-if="p.stats.unreleased" class="unrel mono" :title="unrelTitle(p)">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 10.5 3.4v5.2L6 11 1.5 8.6V3.4z" /><path d="M1.5 3.4 6 5.8l4.5-2.4M6 5.8V11" /></svg>{{ p.stats.unreleased }}
+          </span>
+          <span class="age mono" :title="p.last_activity">{{ now && age(p.last_activity) }}</span>
+        </span>
         <span class="meta mono">
           <span v-if="p.stats.blocked" class="pill c-red" :title="`${p.stats.blocked} blocked`"><span class="dot blocked"></span>{{ p.stats.blocked }}</span>
           <span v-if="p.stats.wip - p.stats.review" class="pill c-copper" :title="`${p.stats.wip - p.stats.review} in progress`"><span class="dot wip"></span>{{ p.stats.wip - p.stats.review }}</span>
@@ -201,7 +211,12 @@ async function create() {
             @click="emit('select', p.slug)"
           >
             <span class="nm">{{ p.name || p.slug }}</span>
-            <span class="age mono" :title="p.last_activity">{{ now && age(p.last_activity) }}</span>
+            <span class="end">
+          <span v-if="p.stats.unreleased" class="unrel mono" :title="unrelTitle(p)">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 10.5 3.4v5.2L6 11 1.5 8.6V3.4z" /><path d="M1.5 3.4 6 5.8l4.5-2.4M6 5.8V11" /></svg>{{ p.stats.unreleased }}
+          </span>
+          <span class="age mono" :title="p.last_activity">{{ now && age(p.last_activity) }}</span>
+        </span>
             <span class="meta mono">
               <span v-if="b === 'recent' && p.stats.done_recent" class="pill c-sage" :title="`${p.stats.done_recent} done recently`"><span class="dot done"></span>{{ p.stats.done_recent }}</span>
               <span class="what">{{ p.last_item || "No items yet" }}</span>
@@ -256,6 +271,10 @@ async function create() {
 .proj { gap: 3px 8px; }
 .nm { font-weight: 500; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .age { font-size: 11.5px; color: var(--faint); }
+.end { display: flex; align-items: center; gap: 7px; }
+/* Merged to main, waiting on a release. */
+.unrel { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--unreleased); }
+.unrel svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; }
 .meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--faint); }
 .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--sans); }
 .pill { display: inline-flex; align-items: center; gap: 4px; }
@@ -266,6 +285,7 @@ async function create() {
 .strip { grid-column: 1 / -1; display: flex; gap: 2px; height: 4px; margin-top: 3px; }
 .strip i { flex: 1 1 0; min-width: 3px; border-radius: 2px; }
 .strip .done { background: var(--st-done); opacity: 0.55; }
+.strip .main { background: repeating-linear-gradient(135deg, var(--st-done) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--st-done); }
 .strip .wip { background: var(--st-wip); }
 .strip .review { background: var(--st-review); }
 .strip .blocked { background: var(--st-blocked); }
