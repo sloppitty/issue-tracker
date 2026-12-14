@@ -12,6 +12,8 @@ let typingNoteId: number | null = null; // card unmounted while its note field h
 import { age, api, toast, toastError } from "../api";
 import { STATUSES, isClosed, workerLabel, type ItemDto, type Priority, type Relation, type Status } from "../types";
 import TypeChip from "./TypeChip.vue";
+import TypeIcon from "./TypeIcon.vue";
+import ItemPicker from "./ItemPicker.vue";
 
 /** One row in a `.group` list. Click the title to open notes, links and delete. */
 const props = defineProps<{
@@ -22,7 +24,7 @@ const props = defineProps<{
   /** Listed under its feature: indented, one-line, no "under #id". */
   nested?: boolean;
 }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: []; jump: [id: number] }>();
 
 const expanded = computed({
   get: () => openIds.has(props.item.id),
@@ -63,7 +65,7 @@ onMounted(() => {
   noteInput.value?.focus();
 });
 const linkRel = ref<Relation>("blocks");
-const linkTo = ref<number | "">("");
+const linkTo = ref<number | null>(null);
 
 const NEXT_PRI: Record<Priority, Priority> = { p1: "p2", p2: "p3", p3: "p1" };
 
@@ -182,11 +184,11 @@ function addNote() {
 }
 
 function addLink() {
-  if (linkTo.value === "") return;
   const to = linkTo.value;
+  if (to == null) return;
   mutate(async () => {
     await api.addLink(props.item.id, to, linkRel.value);
-    linkTo.value = "";
+    linkTo.value = null;
   }, `#${props.item.id} ${linkRel.value.replace("_", " ")} #${to}`);
 }
 
@@ -216,11 +218,14 @@ function toggleCard(ev: MouseEvent) {
       <div class="sub mono">
         <TypeChip :type="item.item_type" :quiet="item.status === 'done'" />
         <span>#{{ item.id }}</span>
-        <span v-if="parent && !nested">under #{{ parent.id }}</span>
+        <span v-if="parent && !nested">under <button class="ref" :title="parent.title" @click="emit('jump', parent.id)">#{{ parent.id }}</button></span>
         <span v-for="l in item.links" :key="`${l.relation}-${l.to_id}`">
-          {{ l.relation === "blocks" ? "blocks" : "relates to" }} #{{ l.to_id }}
+          {{ l.relation === "blocks" ? "blocks" : "relates to" }}
+          <button class="ref" :title="titleOf(l.to_id)" @click="emit('jump', l.to_id)">#{{ l.to_id }}</button>
         </span>
-        <span v-if="blockedBy.length" class="c-red">blocked by {{ blockedBy.map((b) => `#${b.id}`).join(" ") }}</span>
+        <span v-if="blockedBy.length" class="c-red">blocked by
+          <button v-for="b in blockedBy" :key="b.id" class="ref" :class="{ shut: isClosed(b.status) }" :title="`${b.title} (${b.status})`" @click="emit('jump', b.id)">#{{ b.id }}</button>
+        </span>
         <span v-if="item.events.length">{{ item.events.length }} note{{ item.events.length === 1 ? "" : "s" }}</span>
       </div>
       <div v-if="item.pr_urls.length" class="prs mono">
@@ -281,7 +286,10 @@ function toggleCard(ev: MouseEvent) {
       <div class="d-h">Links</div>
       <div v-for="l in item.links" :key="`${l.relation}-${l.to_id}`" class="ev">
         <span class="mono ev-at">{{ l.relation.replace("_", " ") }}</span>
-        <span class="ev-body">#{{ l.to_id }} {{ titleOf(l.to_id) }}</span>
+        <button class="ev-body ref-row" title="Go to this item" @click="emit('jump', l.to_id)">
+          <TypeIcon v-if="byId.get(l.to_id)" :type="byId.get(l.to_id)!.item_type" :class="`type-${byId.get(l.to_id)!.item_type}`" />
+          <span class="mono">#{{ l.to_id }}</span> {{ titleOf(l.to_id) }}
+        </button>
         <button class="link-btn" title="Remove link" :disabled="busy" @click="removeLink(l.to_id, l.relation)">Remove</button>
       </div>
       <div v-if="!item.links.length" class="none">No links.</div>
@@ -290,11 +298,8 @@ function toggleCard(ev: MouseEvent) {
           <option value="blocks">blocks</option>
           <option value="relates_to">relates to</option>
         </select>
-        <select v-model="linkTo" class="grow" aria-label="Link target">
-          <option value="">Pick an item…</option>
-          <option v-for="o in linkTargets" :key="o.id" :value="o.id">#{{ o.id }} [{{ o.item_type }}] {{ o.title.slice(0, 48) }}</option>
-        </select>
-        <button class="btn btn-xs" :disabled="busy || linkTo === ''">Link</button>
+        <ItemPicker v-model="linkTo" class="grow" :items="linkTargets" none="Pick an item…" label="Link target" :disabled="busy" />
+        <button class="btn btn-xs" :disabled="busy || linkTo == null">Link</button>
       </form>
 
       <div class="d-foot">
@@ -341,6 +346,20 @@ function toggleCard(ev: MouseEvent) {
 .sub > span + span::before { content: " · "; color: var(--faint); }
 .sub > .chip { margin-right: 8px; }
 .sub > .chip + span::before { content: none; }
+/* Linked ids jump to that item. */
+.ref {
+  background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px;
+}
+.ref:hover { color: var(--text); text-decoration-color: currentColor; }
+.ref + .ref { margin-left: 4px; }
+.ref.shut { text-decoration-line: line-through underline; opacity: 0.7; }
+.ref-row {
+  display: flex; align-items: baseline; gap: 6px; background: none; border: none; padding: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.ref-row:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.ref-row .type-icon { color: var(--tc); align-self: center; }
 
 .r { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; padding-top: 1px; }
 .ag { color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }

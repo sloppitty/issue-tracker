@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { startLive, stopLive } from "./live";
 import { ago, api, auth, toast, toastError, toastState } from "./api";
 import {
-  ITEM_TYPES,
   PRIORITIES,
   STATUSES,
   isClosed,
@@ -19,6 +18,9 @@ import {
 import LoginGate from "./components/LoginGate.vue";
 import ProjectRail from "./components/ProjectRail.vue";
 import ItemCard from "./components/ItemCard.vue";
+import ItemPicker from "./components/ItemPicker.vue";
+import TypePicker from "./components/TypePicker.vue";
+import TypeIcon from "./components/TypeIcon.vue";
 import DraftStudio from "./components/DraftStudio.vue";
 import OverviewPanel from "./components/OverviewPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
@@ -124,6 +126,9 @@ function settleHighlight() {
   if (it?.item_type === "goal") filter.value = "goals"; // goals only list under the Goals filter
   const parent = it?.parent_id == null ? undefined : byId.value.get(it.parent_id);
   if (parent && isFolded(parent)) toggleFold(parent); // nested under a folded feature
+  // Done is split by release, and older releases start folded: open the one holding the item.
+  const has = (p: Part) => p.list.some((i) => i.id === id) || p.fams.some((x) => x.f.id === id || x.kids.some((k) => k.id === id));
+  for (const sec of looseSections.value) for (const p of sec.parts) if (p.key && has(p) && !partOpen(sec.parts, p)) togglePart(p);
   clearTimeout(highlightTimer);
   highlightTimer = setTimeout(() => (highlightId.value = null), 2600);
 }
@@ -448,13 +453,14 @@ const parentCandidates = computed(() =>
 
 // ---------- filters + sections ----------
 type Filter = "all" | "bugs" | "wip" | "missing" | "ideas" | "goals" | "done";
-const FILTERS: [Filter, string][] = [
+/** Third entry: the type a filter is about, shown as its icon on the tab. */
+const FILTERS: [Filter, string, ItemType?][] = [
   ["all", "All"],
-  ["bugs", "Bugs"],
+  ["bugs", "Bugs", "bug"],
   ["wip", "Active"],
   ["missing", "Next"],
-  ["ideas", "Ideas"],
-  ["goals", "Goals"],
+  ["ideas", "Ideas", "idea"],
+  ["goals", "Goals", "goal"],
   ["done", "Closed"],
 ];
 const filter = ref<Filter>("all");
@@ -830,7 +836,7 @@ async function copyBrief() {
         <div class="toolbar">
           <div class="filters" role="tablist">
             <button
-              v-for="[k, label] in FILTERS"
+              v-for="[k, label, t] in FILTERS"
               :key="k"
               class="f"
               role="tab"
@@ -838,7 +844,7 @@ async function copyBrief() {
               :class="{ on: filter === k }"
               @click="filter = k"
             >
-              {{ label }}<span class="f-n mono">{{ filterCounts[k] }}</span>
+              <TypeIcon v-if="t" :type="t" class="f-ic" :class="`type-${t}`" />{{ label }}<span class="f-n mono">{{ filterCounts[k] }}</span>
             </button>
           </div>
           <label class="chk group-chk" title="List tasks under their feature">
@@ -864,12 +870,10 @@ async function copyBrief() {
               aria-label="Details"
             ></textarea>
           </div>
+          <div class="fld"><span>Type</span>
+            <TypePicker v-model="draft.item_type" />
+          </div>
           <div class="form-grid">
-            <label class="fld"><span>Type</span>
-              <select v-model="draft.item_type">
-                <option v-for="t in ITEM_TYPES" :key="t" :value="t">{{ t }}</option>
-              </select>
-            </label>
             <label class="fld"><span>Status</span>
               <select v-model="draft.status">
                 <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
@@ -882,14 +886,9 @@ async function copyBrief() {
                 </option>
               </select>
             </label>
-            <label class="fld"><span>Parent</span>
-              <select v-model="draft.parent_id">
-                <option :value="null">None</option>
-                <option v-for="c in parentCandidates" :key="c.id" :value="c.id">
-                  #{{ c.id }} [{{ c.item_type }}] {{ c.title.slice(0, 32) }}
-                </option>
-              </select>
-            </label>
+            <div class="fld fld-wide"><span>Parent</span>
+              <ItemPicker v-model="draft.parent_id" :items="parentCandidates" none="None" label="Parent" />
+            </div>
           </div>
           <div class="composer-foot">
             <label class="chk">
@@ -931,6 +930,7 @@ async function copyBrief() {
                   :project-items="items"
                   :highlight="fam.f.id === highlightId"
                   @changed="refresh"
+                  @jump="(id) => openProject(activeSlug, id)"
                 />
                 <button
                   class="fam-bar mono"
@@ -955,6 +955,7 @@ async function copyBrief() {
                     :highlight="i.id === highlightId"
                     nested
                     @changed="refresh"
+                    @jump="(id) => openProject(activeSlug, id)"
                   />
                 </div>
               </div>
@@ -966,6 +967,7 @@ async function copyBrief() {
                 :project-items="items"
                 :highlight="i.id === highlightId"
                 @changed="refresh"
+                @jump="(id) => openProject(activeSlug, id)"
               />
             </div>
             </template>
@@ -1095,6 +1097,7 @@ async function copyBrief() {
 .f { background: transparent; border: none; padding: 5px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
 .f:hover { color: var(--text); }
 .f.on { background: var(--card); color: var(--text); }
+.f-ic { color: var(--tc); margin-right: 5px; vertical-align: -1px; }
 .f-n { font-size: 11px; color: var(--faint); margin-left: 5px; }
 .search-wrap { position: relative; }
 .search { width: 170px; padding-right: 26px; }
@@ -1104,6 +1107,7 @@ async function copyBrief() {
 .composer { background: var(--panel); border: 1px solid var(--line-hi); border-radius: 14px; padding: 16px; margin-top: 4px; display: flex; flex-direction: column; gap: 12px; --field: var(--bg); }
 .fld { display: flex; flex-direction: column; gap: 4px; }
 .fld > span { font-size: 12.5px; color: var(--muted); }
+.fld-wide { grid-column: span 2; }
 .body-in { min-height: 64px; }
 .composer-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .chk { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }

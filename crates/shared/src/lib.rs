@@ -18,6 +18,9 @@ pub struct ProjectStats {
     /// Items closed as done in the last [`RECENT_HOURS`].
     #[serde(default)]
     pub done_recent: i64,
+    /// Subset of `done` merged to main but not in a release yet.
+    #[serde(default)]
+    pub unreleased: i64,
     pub open_bugs: i64,
     pub pct: i64,
     pub approx_brief_tokens: i64,
@@ -368,6 +371,9 @@ pub fn project_stats(items: &[ItemDto]) -> ProjectStats {
             "blocked" => s.blocked += 1,
             _ => {}
         }
+        if it.on_main() {
+            s.unreleased += 1;
+        }
         if it.item_type == "bug" && !is_closed(&it.status) {
             s.open_bugs += 1;
         }
@@ -609,6 +615,22 @@ mod tests {
         let s = project_stats(&items);
         assert_eq!((s.total, s.done, s.wip, s.blocked, s.open_bugs, s.pct), (5, 2, 2, 1, 1, 40));
         assert_eq!(s.review, 1);
+        assert_eq!(s.unreleased, 0);
+    }
+
+    #[test]
+    fn stats_count_unreleased_work() {
+        let mut on_main = item(1, "task", "done", "p2", None);
+        on_main.done_at = Some(Utc::now());
+        let mut shipped = on_main.clone();
+        shipped.id = 2;
+        shipped.released_in = Some("v0.1.0".into());
+        let mut idea = on_main.clone();
+        idea.id = 3;
+        idea.item_type = "idea".into();
+        let legacy = item(4, "task", "done", "p2", None);
+        let s = project_stats(&[on_main, shipped, idea, legacy]);
+        assert_eq!((s.done, s.unreleased), (3, 1));
     }
 
     #[test]

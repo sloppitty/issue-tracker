@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api, toast, toastError } from "../api";
-import { ITEM_TYPES, PRIORITIES, type DraftProposal, type ItemDto } from "../types";
+import { PRIORITIES, type DraftProposal, type ItemDto } from "../types";
+
+import ItemPicker from "./ItemPicker.vue";
+import TypePicker from "./TypePicker.vue";
 
 const props = defineProps<{ slug: string; projectName: string; parents: ItemDto[] }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -105,16 +108,13 @@ function discard() {
         <input v-model="p.title" type="text" placeholder="Title" aria-label="Title" />
         <div v-if="p.body" class="prop-body">{{ p.body }}</div>
         <div class="row prop-row">
-          <select v-model="p.item_type" aria-label="Type">
-            <option v-for="t in ITEM_TYPES" :key="t" :value="t">{{ t }}</option>
-          </select>
+          <TypePicker v-model="p.item_type" />
           <select v-model="p.priority" aria-label="Priority">
             <option v-for="pr in PRIORITIES" :key="pr" :value="pr">{{ pr.toUpperCase() }}</option>
           </select>
-          <select v-model="p.parent_id" class="grow" aria-label="Parent">
-            <option :value="null">No parent</option>
-            <option v-for="c in parents" :key="c.id" :value="c.id">#{{ c.id }} {{ c.title.slice(0, 24) }}</option>
-          </select>
+        </div>
+        <div class="row prop-row">
+          <ItemPicker v-model="p.parent_id" class="grow sm" :items="parents" none="No parent" label="Parent" />
           <button class="link-btn danger" title="Drop this proposal" @click="proposals.splice(idx, 1)">Drop</button>
         </div>
       </div>
@@ -137,7 +137,7 @@ textarea { display: block; border-radius: 12px; padding: 12px; }
 .prop { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; --field: var(--bg); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tc) 70%, transparent); }
 .prop-body { font-size: 12.5px; color: var(--muted); margin-top: 6px; white-space: pre-wrap; }
 .prop-row { margin-top: 8px; }
-.prop-row select { width: auto; padding: 4px 6px; font-size: 12px; }
+.prop-row select { width: auto; padding: 4px 24px 4px 8px; font-size: 12px; background-position: right 7px center; }
 .prop-row select.grow { min-width: 0; }
 .prop-actions { margin-top: 10px; }
 </style>
